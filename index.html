@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" media="(prefers-color-scheme:light)" content="#f6f5f1">
+<meta name="theme-color" media="(prefers-color-scheme:dark)" content="#141318">
+<meta name="apple-mobile-web-app-title" content="Agenda">
+<title>Agenda</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="title">Agenda</h1><span id="sync" role="status"></span><button type="button" id="gear" data-tab="set" aria-label="Réglages" hidden>⚙&#xFE0E;</button></header>
+<main id="main"></main>
+<nav id="nav" hidden>
+  <button type="button" data-tab="cal">Calendrier</button>
+  <button type="button" id="add" aria-label="Ajouter">+</button>
+  <button type="button" data-tab="duo">À deux</button>
+</nav>
+<dialog id="sheet"></dialog>
+<dialog id="ask"></dialog>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
