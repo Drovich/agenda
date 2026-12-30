@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -37,7 +37,8 @@ const otherName = () => (other() || { name: 'l’autre' }).name;
 const nameOf = pid => pid === me ? 'Moi' : (shared.people[pid] || { name: '?' }).name;
 const ownColor = e => (shared.people[e.by] || { color: 'a' }).color;
 const together = o => o.ev.kind === 'event' && (o.ev.tag === 'deux' || !!(o.reply && o.reply.a === 'oui'));
-const colorOf = o => together(o) ? 'd' : ownColor(o.ev);
+const violet = o => together(o) || o.ev.kind === 'envie';
+const colorOf = o => violet(o) ? 'd' : ownColor(o.ev);
 const spread = (list, from, to) => C.expand(list, from, to).map(o => ({ ...o, reply: C.replyOf(shared.replies, o) }));
 const settings = () => ({ from: '08:00', to: '23:00', min: 60, vis: 'partage', ...perso.settings.main });
 const all = () => C.join(shared, perso, me);
@@ -202,7 +203,7 @@ function seenBy(ev) {
 /* ---------- calendrier ---------- */
 const HOUR = 48;
 let scrollY = null;
-const visible = list => list.filter(o => !ui.off[o.ev.by] || together(o));
+const visible = list => list.filter(o => !ui.off[o.ev.by] || violet(o));
 function goto(n) { const d = C.parse(ui.day); if (ui.view === 'month') { d.setDate(1); d.setMonth(d.getMonth() + n); ui.day = C.iso(d); } else ui.day = C.addDays(ui.day, n * (ui.view === 'week' ? 7 : 3)); render(); }
 function calendar() {
   const start = ui.view === 'week' ? C.monday(ui.day) : ui.day;
@@ -231,7 +232,7 @@ function grid(start, n) {
     const timed = occ.filter(o => !o.ev.allDay).map(o => ({ o, seg: C.segment(o, d) })).filter(x => x.seg);
     const box = (s, l, w) => ({ top: s[0] / 60 * HOUR + 'px', height: Math.max(18, (s[1] - s[0]) / 60 * HOUR - 1) + 'px', left: l * 100 + '%', width: `calc(${w * 100}% - 1px)` });
     for (const { o, seg } of timed.filter(x => x.o.ev.kind !== 'event')) {
-      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o), o.ev.kind), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, o.ev.kind === 'envie' ? '♥\uFE0E' : ''));
+      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o), o.ev.kind, violet(o) && 'by-' + ownColor(o.ev)), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, o.ev.kind === 'envie' ? '♥\uFE0E' : ''));
     }
     for (const x of C.lanes(timed.filter(x => x.o.ev.kind === 'event'))) {
       const e = x.o.ev;
