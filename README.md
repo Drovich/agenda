@@ -11,7 +11,8 @@ Clé : PBKDF2-SHA256, 600 000 itérations. Contenu : AES-256-GCM. L'hébergeur v
 
 À savoir :
 
-- un mot de passe perso perdu ne se récupère pas ;
+- chacun peut autoriser la réinitialisation de son mot de passe perso avec le mot de passe partagé : son fichier contient alors aussi une copie (`rescue`) chiffrée avec le partagé, que l'autre peut donc techniquement lire ;
+- sans cette option, un mot de passe perso perdu ne se récupère pas ; la désactiver n'efface pas les anciennes copies de l'historique ;
 - un événement d'abord partagé puis rendu invisible reste dans l'historique du dépôt, lisible avec le mot de passe partagé ;
 - sur le téléphone, les données sont protégées par le verrouillage du téléphone.
 

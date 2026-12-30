@@ -1,6 +1,6 @@
 // Garde l'application sur le téléphone. Change VERSION à chaque mise à jour (et dans app.js).
 // Le préfixe « agenda- » évite de toucher aux caches des autres applis de la même adresse.
-const VERSION = 'agenda-0.1.0';
+const VERSION = 'agenda-0.1.1';
 const FILES = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

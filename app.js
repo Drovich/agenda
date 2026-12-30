@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -71,6 +71,23 @@ async function putFile(c, name, text, sha) {
 }
 const openOr = async (name, k, file) => { try { return await C.open(name, k, file); } catch (e) { throw new Locked(name); } };
 
+// Récupération : si la personne l'accepte, son fichier perso contient aussi une copie chiffrée avec
+// le mot de passe partagé. Elle permet de choisir un nouveau mot de passe perso, donc aussi de tout lire.
+const rescueName = name => 'secours:' + name;
+const rescueOn = d => !!(d.settings.rescue && d.settings.rescue.on);
+async function sealPerso(name, k, d, sharedKey) {
+  const out = JSON.parse(await C.seal(name, k, d));
+  if (rescueOn(d)) out.rescue = JSON.parse(await C.seal(rescueName(name), sharedKey, d));
+  return JSON.stringify(out);
+}
+const sealFor = (which, name, k, d) => which === 'perso' ? sealPerso(name, k, d, keys.shared) : C.seal(name, k, d);
+const rescueFresh = (which, file) => which !== 'perso' || (rescueOn(perso) ? !!file.rescue && file.rescue.salt === keys.shared.salt : !file.rescue);
+async function openRescue(name, file, sharedKey) {
+  if (!file.rescue) throw new Error('La récupération n’était pas activée : ce mot de passe ne peut pas être réinitialisé.');
+  if (file.rescue.salt !== sharedKey.salt) throw new Error('Le mot de passe partagé a changé depuis la dernière sauvegarde : ouvre l’agenda sur un appareil encore connecté, puis réessaie.');
+  try { return C.merge(C.emptyPerso(), await C.open(rescueName(name), sharedKey, file.rescue)); } catch (e) { throw new Error('La copie de secours est illisible.'); }
+}
+
 let syncing = false, again = false, timer = 0, locked = null;
 const status = t => { $('sync').textContent = t; };
 const doc = { shared: { get: () => shared, set: v => { shared = v; }, empty: C.emptyShared }, perso: { get: () => perso, set: v => { perso = v; }, empty: C.emptyPerso } };
@@ -82,8 +99,8 @@ async function syncOne(which) {
     const remote = got && await openOr(name, k, got.file);
     d.set(C.merge(d.empty(), d.get(), remote)); // relu après les attentes : une saisie faite entre-temps est gardée
     const snap = C.stable(d.get());
-    if (remote && C.stable(C.merge(d.empty(), remote)) === snap) return;
-    if (await putFile(cfg, name, await C.seal(name, k, JSON.parse(snap)), got ? got.sha : undefined)) return;
+    if (remote && C.stable(C.merge(d.empty(), remote)) === snap && rescueFresh(which, got.file)) return;
+    if (await putFile(cfg, name, await sealFor(which, name, k, JSON.parse(snap)), got ? got.sha : undefined)) return;
     await new Promise(r => setTimeout(r, 300 + Math.random() * 700));
   }
   throw new Error('conflit, nouvel essai plus tard');
@@ -409,12 +426,17 @@ function prefs() {
     h('h2', {}, 'Synchronisation'), h('p', { class: 'mut' }, `${cfg.owner}/${cfg.repo} · ${$('sync').textContent}`),
     h('label', {}, 'Nouveau jeton GitHub', token),
     btn('Synchroniser', async () => { if (token.value.trim()) { cfg = clean({ ...cfg, token: token.value }); await store('cfg', cfg); token.value = ''; } sync(); }, 'ghost wide'),
-    h('h2', {}, 'Mot de passe perso'), h('p', { class: 'hint' }, 'S’il est perdu, tes éléments privés ne se récupèrent pas.'), change('perso'),
+    h('h2', {}, 'Mot de passe perso'), h('p', { class: 'hint' }, 'Pas besoin de l’ancien pour le changer depuis cet appareil.'), change('perso'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rescueOn(perso), onchange: e => setRescue(e.target.checked) }), 'Réinitialisable avec le mot de passe partagé'), h('p', { class: 'hint' }, rescueHint()),
     h('h2', {}, 'Mot de passe partagé'), h('p', { class: 'hint' }, `${otherName()} devra saisir le nouveau à sa prochaine synchronisation.`), change('shared'),
     h('h2', {}, 'Ce téléphone'), btn('Déconnecter et effacer d’ici', async () => {
       if (await ask('Effacer l’agenda de ce téléphone ? Ce qui n’est pas encore synchronisé sera perdu.', [['ok', 'Effacer', 'danger']])) { await tx('readwrite', st => st.clear()); location.reload(); }
     }, 'danger wide'), h('p', { class: 'hint' }, 'Version ' + VERSION));
 }
+const rescueHint = () => `Pratique en cas d’oubli. En contrepartie, ${otherName()} pourrait techniquement lire tes éléments privés avec le mot de passe partagé. Sans cette option, un mot de passe perso perdu ne se récupère pas.`;
+function setRescue(on) { write(perso.settings, 'rescue', { on }); commit(); }
+// Proposé une fois à ceux qui ont installé l'appli avant cette option.
+const rescueCard = () => h('div', { class: 'card narrow' }, h('b', {}, 'Réinitialiser ton mot de passe perso avec le partagé ?'), h('p', { class: 'hint' }, rescueHint()), h('div', { class: 'acts' }, btn('Non', () => setRescue(false), 'ghost'), btn('Activer', () => setRescue(true))));
 function newPw(a, b) {
   if (a.trim().length < MINPW) throw new Error(`Au moins ${MINPW} caractères : une phrase de quelques mots, par exemple.`);
   if (a !== b) throw new Error('Les deux saisies sont différentes.');
@@ -428,7 +450,7 @@ async function rekey(which, password) {
   for (let i = 0; i < 5; i++) {
     const got = await getFile(cfg, name);
     if (got) d.set(C.merge(d.empty(), d.get(), await openOr(name, keys[which], got.file).catch(() => { throw new Error('Saisis d’abord le mot de passe actuel.'); })));
-    if (await putFile(cfg, name, await C.seal(name, k, d.get()), got ? got.sha : undefined)) { keys[which] = k; await store('keys', keys); await persist(); return; }
+    if (await putFile(cfg, name, await sealFor(which, name, k, d.get()), got ? got.sha : undefined)) { keys[which] = k; await store('keys', keys); await persist(); sync(); return; }
   }
   throw new Error('Conflit, réessaie.');
 }
@@ -441,7 +463,8 @@ function unlockCard() {
       await C.open(name, k, got.file).catch(() => { throw new Error('Ce n’est pas le bon mot de passe.'); });
       keys[which] = k; await store('keys', keys); locked = null; render(); sync();
     } catch (x) { msg.textContent = x.message; go.disabled = false; }
-  } }, h('b', {}, which === 'shared' ? 'Le mot de passe partagé a changé' : 'Ton mot de passe perso a changé'), u, h('label', {}, 'Mot de passe actuel', a), h('button', { type: 'submit', class: 'wide' }, 'Déverrouiller'), msg);
+  } }, h('b', {}, which === 'shared' ? 'Le mot de passe partagé a changé' : 'Ton mot de passe perso a changé'), u, h('label', {}, 'Mot de passe actuel', a), h('button', { type: 'submit', class: 'wide' }, 'Déverrouiller'), msg,
+    which === 'perso' && h('p', { class: 'hint' }, 'Oublié ? Réglages → « Déconnecter et effacer d’ici », puis reconnecte-toi et choisis « Mot de passe oublié ».'));
 }
 
 /* ---------- première connexion ---------- */
@@ -449,12 +472,12 @@ function setup() {
   $('title').textContent = 'Agenda'; status('');
   const S = {}, main = $('main');
   // Une étape : des champs, un bouton, un message ; next() peut lever une erreur lisible.
-  const step = (title, text, fields, label, next) => {
+  const step = (title, text, fields, label, next, more) => {
     const msg = h('p', { class: 'warn', role: 'alert' });
     main.replaceChildren(h('form', { class: 'narrow', onsubmit: async e => {
       e.preventDefault(); const go = e.submitter || e.target.querySelector('[type=submit]'); go.disabled = true; msg.textContent = 'Un instant…';
       try { await next(); } catch (x) { msg.textContent = x.message; go.disabled = false; }
-    } }, h('h2', {}, title), h('p', { class: 'mut' }, text), fields, h('button', { type: 'submit', class: 'wide' }, label), msg));
+    } }, h('h2', {}, title), h('p', { class: 'mut' }, text), fields, h('button', { type: 'submit', class: 'wide' }, label), msg, more));
     window.scrollTo(0, 0);
   };
   const host = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
@@ -498,16 +521,16 @@ function setup() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     render(); sync();
   };
+  const checkPerso = (a, b) => { newPw(a, b); if (a.normalize('NFKC').trim() === S.pw.normalize('NFKC').trim()) throw new Error('Il doit être différent du mot de passe partagé.'); };
   const fresh = (id, p) => {
-    const name = h('input', { maxLength: 30, value: p ? p.name : '', autocomplete: 'given-name' }), [u, a] = pw('new-password', 'agenda-perso'), [, b] = pw('new-password', 'agenda-perso');
-    step('3. Toi', 'Choisis ton mot de passe perso, différent du partagé. Il protège tes événements invisibles, tes vrais motifs et tes notes. S’il est perdu, rien ne permet de les récupérer : garde-le dans un gestionnaire de mots de passe.', [h('label', {}, 'Ton prénom', name), u, h('label', {}, 'Mot de passe perso', a), h('label', {}, 'Encore une fois', b)], 'Ouvrir l’agenda', async () => {
+    const name = h('input', { maxLength: 30, value: p ? p.name : '', autocomplete: 'given-name' }), rescue = h('input', { type: 'checkbox', checked: true }), [u, a] = pw('new-password', 'agenda-perso'), [, b] = pw('new-password', 'agenda-perso');
+    step('3. Toi', 'Choisis ton mot de passe perso, différent du partagé. Il protège tes événements invisibles, tes vrais motifs et tes notes. Garde-le dans un gestionnaire de mots de passe.', [h('label', {}, 'Ton prénom', name), u, h('label', {}, 'Mot de passe perso', a), h('label', {}, 'Encore une fois', b), h('label', { class: 'check' }, rescue, 'Réinitialisable avec le mot de passe partagé'), h('p', { class: 'hint' }, 'Pratique en cas d’oubli. En contrepartie, l’autre pourrait techniquement lire tes éléments privés avec le mot de passe partagé. Sans cette option, un mot de passe perdu ne se récupère pas.')], 'Ouvrir l’agenda', async () => {
       if (!name.value.trim()) throw new Error('Il manque ton prénom.');
-      newPw(a.value, b.value);
-      if (a.value.normalize('NFKC').trim() === S.pw.normalize('NFKC').trim()) throw new Error('Il doit être différent du mot de passe partagé.');
+      checkPerso(a.value, b.value);
       const pid = id || [...crypto.getRandomValues(new Uint8Array(4))].map(x => x.toString(16).padStart(2, '0')).join('');
       const taken = Object.values(S.shared.people).map(x => x.color);
       S.shared.people[pid] = { name: name.value.trim(), color: p ? p.color : taken.includes('a') ? 'b' : 'a', updatedAt: Date.now() };
-      await enter(pid, await C.derive(a.value, C.newSalt()), C.emptyPerso(), true);
+      await enter(pid, await C.derive(a.value, C.newSalt()), C.merge(C.emptyPerso(), { settings: { rescue: { on: rescue.checked, updatedAt: Date.now() } } }), true);
     });
   };
   const back = async (id, p) => {
@@ -519,7 +542,16 @@ function setup() {
       const k = await C.derive(a.value, got.file.salt, got.file.iter);
       const d = await C.open(persoFile(id), k, got.file).catch(() => { throw new Error('Ce n’est pas le bon mot de passe.'); });
       await enter(id, k, C.merge(C.emptyPerso(), d));
-    });
+    }, btn('Mot de passe oublié', () => reset(id, p), 'ghost wide'));
+  };
+  const reset = (id, p) => {
+    const [u, a] = pw('new-password', 'agenda-perso'), [, b] = pw('new-password', 'agenda-perso'), file = persoFile(id);
+    step('Nouveau mot de passe perso', `Pour ${p.name}. Rien n’est effacé : tes éléments privés sont repris grâce au mot de passe partagé.`, [u, h('label', {}, 'Nouveau mot de passe perso', a), h('label', {}, 'Encore une fois', b)], 'Réinitialiser', async () => {
+      checkPerso(a.value, b.value);
+      const got = await getFile(S.cfg, file), d = await openRescue(file, got.file, S.key), k = await C.derive(a.value, C.newSalt());
+      if (!await putFile(S.cfg, file, await sealPerso(file, k, d, S.key), got.sha)) throw new Error('Le fichier vient de changer, réessaie.');
+      await enter(id, k, d);
+    }, btn('Retour', () => back(id, p), 'ghost wide'));
   };
   connect();
 }
@@ -530,7 +562,7 @@ function render() {
   $('nav').hidden = $('gear').hidden = !ready;
   if (!ready) return setup();
   for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === ui.tab);
-  $('main').replaceChildren(...[locked && unlockCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : prefs()].flat(9).filter(Boolean));
+  $('main').replaceChildren(...[locked && unlockCard(), !locked && !perso.settings.rescue && rescueCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : prefs()].flat(9).filter(Boolean));
 }
 for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
 $('add').addEventListener('click', () => { const t = new Date(), d = ui.tab === 'cal' && !(ui.view === 'week' && C.monday(ui.day) === C.monday(today())) ? ui.day : today(); form({ date: d, time: C.hhmm(Math.min(23, t.getHours() + 1) * 60) }); });
