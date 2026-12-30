@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -35,7 +35,10 @@ const people = () => Object.entries(shared.people).map(([id, p]) => ({ id, ...p 
 const other = () => people().find(p => p.id !== me);
 const otherName = () => (other() || { name: 'l’autre' }).name;
 const nameOf = pid => pid === me ? 'Moi' : (shared.people[pid] || { name: '?' }).name;
-const colorOf = e => e.kind === 'event' && e.tag === 'deux' ? 'd' : (shared.people[e.by] || { color: 'a' }).color;
+const ownColor = e => (shared.people[e.by] || { color: 'a' }).color;
+const together = o => o.ev.kind === 'event' && (o.ev.tag === 'deux' || !!(o.reply && o.reply.a === 'oui'));
+const colorOf = o => together(o) ? 'd' : ownColor(o.ev);
+const spread = (list, from, to) => C.expand(list, from, to).map(o => ({ ...o, reply: C.replyOf(shared.replies, o) }));
 const settings = () => ({ from: '08:00', to: '23:00', min: 60, vis: 'partage', ...perso.settings.main });
 const all = () => C.join(shared, perso, me);
 const today = () => C.iso(new Date());
@@ -154,6 +157,14 @@ function erase(ev) {
 }
 const commit = async () => { await persist(); render(); later(); };
 const newId = () => C.b64(crypto.getRandomValues(new Uint8Array(9))).replace(/\+/g, '-').replace(/\//g, '_');
+function answer(o, a) { write(shared.replies, C.replyKey(o.ev, o.date), { by: me, a, at: C.startOf(o.ev, o.date) }); }
+// Quand une série est coupée ou décalée, les réponses suivent.
+function moveReplies(old, to, from, by) {
+  for (const [k, v] of Object.entries(shared.replies)) {
+    const [id, d] = k.split('|');
+    if (id === old.id && d && d >= from && v.a) { write(shared.replies, C.replyKey(to, C.addDays(d, by)), v); if (to.id === old.id) write(shared.replies, k, { ...v, a: '' }); }
+  }
+}
 const canEdit = e => e.mine || (e.kind === 'event' && e.tag === 'deux');
 const without = (e, date) => ({ ...e, ex: [...new Set([...(e.ex || []), date])] });
 const until = (e, date) => ({ ...e, rec: { ...e.rec, until: C.addDays(date, -1) } });
@@ -191,7 +202,7 @@ function seenBy(ev) {
 /* ---------- calendrier ---------- */
 const HOUR = 48;
 let scrollY = null;
-const visible = list => list.filter(e => !ui.off[e.by] || e.tag === 'deux');
+const visible = list => list.filter(o => !ui.off[o.ev.by] || together(o));
 function goto(n) { const d = C.parse(ui.day); if (ui.view === 'month') { d.setDate(1); d.setMonth(d.getMonth() + n); ui.day = C.iso(d); } else ui.day = C.addDays(ui.day, n * (ui.view === 'week' ? 7 : 3)); render(); }
 function calendar() {
   const start = ui.view === 'week' ? C.monday(ui.day) : ui.day;
@@ -207,23 +218,24 @@ function calendar() {
     ui.view === 'month' ? month() : grid(start, ui.view === 'week' ? 7 : 3)];
 }
 const mark = e => (e.mine && e.vis !== 'partage' ? '🔒\uFE0E ' : '');
-const evClass = e => cx(colorOf(e), 'ev', e.tag === 'bienvenue' && 'welcome', !e.busy && 'loose', e.vis === 'invisible' && 'ghosted');
+// Fond violet : à deux. Le trait de gauche garde la couleur de celui ou celle qui a créé l'événement.
+const evClass = o => { const e = o.ev; return cx(colorOf(o), 'ev', together(o) && 'by-' + ownColor(e), e.tag === 'bienvenue' && !together(o) && 'welcome', o.reply && o.reply.a === 'peut' && 'maybe', !e.busy && 'loose', e.vis === 'invisible' && 'ghosted'); };
 function grid(start, n) {
   const days = Array.from({ length: n }, (_, i) => C.addDays(start, i));
-  const occ = C.expand(visible(all()), days[0], days[n - 1]);
+  const occ = visible(spread(all(), days[0], days[n - 1]));
   const on = (o, d) => d >= o.date && d <= o.endDate, first = people()[0];
   const head = h('div', { class: 'cols' }, h('span'), days.map(d => h('button', { type: 'button', class: cx('dh', d === today() && 'today'), 'aria-label': fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }), onclick: () => { ui.day = d; ui.view = 'three'; render(); } }, fmt(d, { weekday: 'short' }).replace('.', ''), h('b', {}, String(+d.slice(8))))));
-  const allday = h('div', { class: 'cols' }, h('span'), days.map(d => h('div', { class: 'ad' }, occ.filter(o => o.ev.allDay && on(o, d)).map(o => btn(mark(o.ev) + titleOf(o.ev), () => details(o), evClass(o.ev))))));
+  const allday = h('div', { class: 'cols' }, h('span'), days.map(d => h('div', { class: 'ad' }, occ.filter(o => o.ev.allDay && on(o, d)).map(o => btn(mark(o.ev) + titleOf(o.ev), () => details(o), evClass(o))))));
   const cols = days.map(d => {
     const col = h('div', { class: 'col', onclick: e => { if (e.target !== col) return; const m = Math.min(1380, Math.floor((e.clientY - col.getBoundingClientRect().top) / HOUR * 2) * 30); form({ date: d, time: C.hhmm(m) }); } });
     const timed = occ.filter(o => !o.ev.allDay).map(o => ({ o, seg: C.segment(o, d) })).filter(x => x.seg);
     const box = (s, l, w) => ({ top: s[0] / 60 * HOUR + 'px', height: Math.max(18, (s[1] - s[0]) / 60 * HOUR - 1) + 'px', left: l * 100 + '%', width: `calc(${w * 100}% - 1px)` });
     for (const { o, seg } of timed.filter(x => x.o.ev.kind !== 'event')) {
-      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o.ev), o.ev.kind), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, o.ev.kind === 'envie' ? '♥\uFE0E' : ''));
+      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o), o.ev.kind), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, o.ev.kind === 'envie' ? '♥\uFE0E' : ''));
     }
     for (const x of C.lanes(timed.filter(x => x.o.ev.kind === 'event'))) {
       const e = x.o.ev;
-      col.append(h('button', { type: 'button', class: evClass(e), style: box(x.seg, x.lane / x.lanes, 1 / x.lanes), 'aria-label': `${titleOf(e)}, ${nameOf(e.by)}, ${range(x.seg)}`, onclick: () => details(x.o) }, mark(e) + titleOf(e), n < 7 && x.seg[1] - x.seg[0] >= 45 && h('small', {}, hm(e.time))));
+      col.append(h('button', { type: 'button', class: evClass(x.o), style: box(x.seg, x.lane / x.lanes, 1 / x.lanes), 'aria-label': `${titleOf(e)}, ${nameOf(e.by)}, ${range(x.seg)}`, onclick: () => details(x.o) }, mark(e) + titleOf(e), n < 7 && x.seg[1] - x.seg[0] >= 45 && h('small', {}, hm(e.time))));
     }
     if (d === today()) { const t = new Date(); col.append(h('i', { class: 'now', style: { top: (t.getHours() * 60 + t.getMinutes()) / 60 * HOUR + 'px' } })); }
     return col;
@@ -238,20 +250,21 @@ function grid(start, n) {
 function month() {
   const first = ui.day.slice(0, 8) + '01', start = C.monday(first);
   const last = C.iso(new Date(+first.slice(0, 4), +first.slice(5, 7), 0, 12)), n = Math.ceil((C.diffDays(start, last) + 1) / 7) * 7;
-  const occ = C.expand(visible(all()), start, C.addDays(start, n - 1)), on = (o, d) => d >= o.date && d <= o.endDate;
+  const occ = visible(spread(all(), start, C.addDays(start, n - 1))), on = (o, d) => d >= o.date && d <= o.endDate;
   const cells = Array.from({ length: n }, (_, i) => {
     const d = C.addDays(start, i), list = occ.filter(o => on(o, d));
     return h('button', { type: 'button', class: cx('md', d.slice(0, 7) !== first.slice(0, 7) && 'out', d === today() && 'today', d === ui.day && 'sel'), 'aria-label': `${fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${list.length} élément${list.length > 1 ? 's' : ''}`, onclick: () => { ui.day = d; render(); } },
-      h('b', {}, String(+d.slice(8))), h('div', { class: 'marks' }, list.slice(0, 8).map(o => h('i', { class: cx(colorOf(o.ev), o.ev.kind !== 'event' && 's') }))));
+      h('b', {}, String(+d.slice(8))), h('div', { class: 'marks' }, list.slice(0, 8).map(o => h('i', { class: cx(colorOf(o), o.ev.kind !== 'event' && 's') }))));
   });
   const list = occ.filter(o => on(o, ui.day));
   return [h('div', { class: 'mg' }, DAYS.map(d => h('span', {}, d.slice(0, 3))), cells),
     h('h2', {}, fmt(ui.day, { weekday: 'long', day: 'numeric', month: 'long' })),
     list.length ? list.map(o => line(o)) : h('p', { class: 'mut' }, 'Rien de prévu.')];
 }
+const replyText = o => { const who = o.reply.by === me ? 'tu viens' : nameOf(o.reply.by) + ' vient'; return who + (o.reply.a === 'oui' ? '' : ' peut-être') + (o.reply.moved ? ' (horaire changé, à confirmer)' : ''); };
 function line(o, withDay) {
-  const e = o.ev, sub = [withDay && rel(o.date), nameOf(e.by), e.kind === 'event' && !(e.vis === 'occupe' && !e.mine) && e.tag !== 'perso' && TAGS[e.tag], e.mine && e.vis !== 'partage' && VIS[e.vis][0]].filter(Boolean).join(' · ');
-  return h('button', { type: 'button', class: cx('li', colorOf(e)), onclick: () => details(o) },
+  const e = o.ev, sub = [withDay && rel(o.date), nameOf(e.by), e.kind === 'event' && !(e.vis === 'occupe' && !e.mine) && e.tag !== 'perso' && (o.reply ? replyText(o) : TAGS[e.tag]), e.mine && e.vis !== 'partage' && VIS[e.vis][0]].filter(Boolean).join(' · ');
+  return h('button', { type: 'button', class: cx('li', colorOf(o)), onclick: () => details(o) },
     h('time', {}, e.allDay ? 'journée' : `${e.time} – ${e.endTime}`), h('span', {}, mark(e) + titleOf(e), h('small', {}, sub)));
 }
 
@@ -259,17 +272,18 @@ function line(o, withDay) {
 function duo() {
   $('title').textContent = 'À deux';
   const o2 = other(), s = settings(), from = today(), days = Array.from({ length: 14 }, (_, i) => C.addDays(from, i));
-  const occ = C.expand(all(), from, days[13]), now = new Date().getHours() * 60 + new Date().getMinutes();
+  const occ = spread(all(), from, days[13]), now = new Date().getHours() * 60 + new Date().getMinutes();
   const ahead = (d, segs) => segs.map(x => d === from ? [Math.max(x[0], Math.ceil(now / 30) * 30), x[1]] : x).filter(x => x[1] - x[0] >= 30);
   const plan = (d, seg) => form({ date: d, time: C.hhmm(seg[0]), len: Math.min(120, seg[1] - seg[0]), tag: 'deux', vis: 'partage' });
   const slots = f => { const rows = days.map(d => [d, ahead(d, f(d))]).filter(x => x[1].length); return rows.map(([d, segs]) => h('div', { class: 'free' }, h('b', {}, rel(d)), h('div', { class: 'chips' }, segs.map(x => btn(range(x), () => plan(d, x), 'ghost'))))); };
   const wishes = occ.filter(o => o.ev.kind === 'envie'), both = slots(d => C.bothOpen(occ, d, people().map(p => p.id)));
   const a = C.mins(s.from), b = s.to === '00:00' ? 1440 : C.mins(s.to);
   const free = slots(d => C.freeSlots(occ, d, a, b, s.min));
-  const next = C.expand(all().filter(e => e.kind === 'event' && (e.tag === 'deux' || (e.tag === 'bienvenue' && !e.mine))), from, C.addDays(from, 60)).slice(0, 12);
+  const seen = new Set(), soon = spread(all(), from, C.addDays(from, 60)), next = soon.filter(together).slice(0, 12), open = soon.filter(o => o.ev.kind === 'event' && o.ev.tag === 'bienvenue' && !together(o) && (!o.ev.mine || o.reply) && (o.reply || (!seen.has(o.ev.id) && seen.add(o.ev.id)))).slice(0, 8); // une série : sa prochaine date sans réponse
   return h('div', { class: 'narrow' },
     !o2 && h('div', { class: 'card' }, 'Tu es seul·e sur cet agenda pour l’instant. Les créneaux ci-dessous ne tiennent compte que de toi.'),
     h('h2', {}, 'Prévu'), next.length ? next.map(o => line(o, true)) : h('p', { class: 'mut' }, 'Rien à deux pour l’instant.'),
+    open.length > 0 && [h('h2', {}, 'Bienvenue, à voir'), open.map(o => line(o, true))],
     h('h2', {}, 'Envies de se voir'), wishes.length ? wishes.map(o => line(o, true)) : h('p', { class: 'mut' }, 'Aucune. Ajoute-en une avec le bouton +.'),
     both.length > 0 && [h('h2', {}, 'Dispos tous les deux'), h('div', { class: 'card' }, both)],
     h('h2', {}, 'Rien de noté des deux côtés'), h('p', { class: 'hint' }, `Entre ${hm(s.from)} et ${s.to === '00:00' ? 'minuit' : hm(s.to)}, sur 14 jours. Touche un créneau pour prévoir quelque chose.`),
@@ -296,6 +310,10 @@ function details(o) {
     h('p', {}, when(e, o.date, o.endDate)), e.rec && h('p', { class: 'mut' }, repeat(e)),
     h('p', { class: 'mut' }, [nameOf(e.by), e.kind === 'event' && (e.mine || e.vis !== 'occupe') && { perso: 'perso', deux: 'à deux', bienvenue: e.mine ? `${otherName()} est bienvenu·e` : 'tu es bienvenu·e, sans obligation' }[e.tag], e.mine && e.kind === 'event' && VIS[e.vis][0].toLowerCase(), e.kind === 'event' && !e.busy && 'ne bloque pas le créneau'].filter(Boolean).join(' · ')),
     e.notes && h('p', {}, e.notes),
+    e.mine && o.reply && h('p', {}, h('b', {}, replyText(o))),
+    !e.mine && e.tag === 'bienvenue' && [o.reply && o.reply.moved && h('p', { class: 'warn' }, 'L’horaire a changé depuis ta réponse : confirme-la.'),
+      h('div', { class: 'chips' }, [['oui', 'Je viens'], ['peut', 'Peut-être']].map(([v, t]) => { const on = !!(o.reply && !o.reply.moved && o.reply.a === v); return btn(t, () => { answer(o, on ? '' : v); shut(); commit(); }, on ? 'on' : '', { 'aria-pressed': String(on) }); })),
+      e.rec && h('p', { class: 'hint' }, 'Ta réponse vaut pour cette date seulement.')],
     e.mine ? [e.note && h('p', {}, h('span', { class: 'mut' }, 'Note perso : '), e.note), seenBy({ ...e, date: o.date, endDate: o.endDate, rec: null })]
       : [h('label', {}, 'Ma note perso (toi seul·e la vois)', note), btn('Enregistrer la note', () => { write(perso.notes, e.id, { ...(perso.notes[e.id] || {}), note: note.value.trim() }); shut(); commit(); }, 'ghost wide')],
     e.kind !== 'event' && btn('Prévoir quelque chose', () => form({ date: o.date, time: e.allDay ? '19:00' : e.time, len: e.allDay ? 120 : Math.min(120, C.segment(o, o.date)[1] - C.mins(e.time)), tag: 'deux', vis: 'partage' }), 'wide'),
@@ -381,14 +399,15 @@ function form(src, occ) {
       const scope = await ask('Modifier…', SCOPE);
       if (!scope) return;
       const fresh = { ...ev, id: newId() };
-      if (scope === 'one') { save(without(old, occ.date)); save({ ...fresh, rec: null }); }
-      else if (scope === 'next' && occ.date > old.date) { save(until(old, occ.date)); save({ ...fresh, ex: (old.ex || []).filter(d => d > occ.date) }); }
+      if (scope === 'one') { save(without(old, occ.date)); save({ ...fresh, rec: null }); const v = shared.replies[C.replyKey(old, occ.date)]; if (v && v.a) write(shared.replies, fresh.id, v); }
+      else if (scope === 'next' && occ.date > old.date) { save(until(old, occ.date)); save({ ...fresh, ex: (old.ex || []).filter(d => d > occ.date) }); if (fresh.rec) moveReplies(old, fresh, occ.date, C.diffDays(occ.date, ev.date)); }
       else if (!ev.rec) save(ev);
       else { // toute la série : on décale son début d'autant que l'occurrence modifiée
         const by = C.diffDays(occ.date, ev.date), len = C.diffDays(ev.date, ev.endDate), date = C.addDays(old.date, by);
         const kept = ev.rec.days && old.rec.days && String([...old.rec.days].sort()) === String(ev.rec.days);
         if (by && kept) ev.rec.days = ev.rec.days.map(d => ((d + by) % 7 + 7) % 7);
         save({ ...ev, date, endDate: C.addDays(date, len), ex: (old.ex || []).map(d => C.addDays(d, by)) });
+        if (by) moveReplies(old, ev, '', by);
       }
     }
     ui.day = ev.date; shut(); commit();

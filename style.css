@@ -69,6 +69,8 @@ label.check{display:flex;gap:10px;align-items:center;color:var(--fg);font-size:1
 .ad .ev{display:block;position:static;width:100%;white-space:nowrap;box-shadow:none}
 .ev small{display:block;font-size:10px;color:var(--mut)}
 .welcome{outline:1.5px dashed var(--c);outline-offset:-1.5px}
+.maybe{outline-color:var(--d)}
+.by-a{border-left-color:var(--a)}.by-b{border-left-color:var(--b)}
 .loose{background:var(--card);box-shadow:inset 0 0 0 1px var(--c),0 0 0 1px var(--card)}
 .ghosted{background:repeating-linear-gradient(135deg,var(--t) 0 5px,var(--card) 5px 9px)}
 .slot{position:absolute;z-index:1;border:0;border-radius:4px;padding:2px;background:var(--t);opacity:.75;color:var(--c);font-size:12px;line-height:1.1;overflow:hidden;display:flex;justify-content:center;align-items:flex-end}

@@ -13,9 +13,9 @@ const Core = (() => {
   const hhmm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 
   /* ---------- documents ----------
-     commun : { people: {id: {name, updatedAt}}, events: {id: …} }
+     commun : { people: {id: {name, updatedAt}}, events: {id: …}, replies: {clé: {by, a, at, updatedAt}} }
      perso  : { notes: {id: {motif, note, updatedAt}}, events: {id: …}, settings: {main: …} } */
-  const emptyShared = () => ({ people: {}, events: {} });
+  const emptyShared = () => ({ people: {}, events: {}, replies: {} });
   const emptyPerso = () => ({ notes: {}, events: {}, settings: {} });
   // Pour chaque élément, la modification la plus récente gagne. À égalité, le choix doit être
   // le même sur les deux téléphones : on compare alors le contenu.
@@ -120,13 +120,26 @@ const Core = (() => {
     return list;
   }
 
+  /* ---------- réponses aux événements « bienvenue » ----------
+     Rangées à part : l'événement reste à son auteur, et répondre n'écrase pas ses modifications.
+     Pour une série, on répond date par date. a : 'oui' | 'peut' | '' */
+  const replyKey = (ev, date) => ev.rec ? ev.id + '|' + date : ev.id;
+  const startOf = (ev, date) => `${date} ${ev.time || ''}`;
+  function replyOf(replies, o) {
+    const r = o.ev.kind === 'event' && o.ev.tag === 'bienvenue' && replies[replyKey(o.ev, o.date)];
+    if (!r || !r.a || r.by === o.ev.by) return null;
+    // Le début a changé depuis la réponse : elle est à confirmer.
+    const moved = r.at !== startOf(o.ev, o.date);
+    return { by: r.by, a: moved ? 'peut' : r.a, moved };
+  }
+
   /* ---------- créneaux ---------- */
   const unionOf = segs => { const out = []; for (const s of segs.slice().sort((a, b) => a[0] - b[0])) { const l = out[out.length - 1]; if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]); else out.push([...s]); } return out; };
   const minus = (a, b, busy) => { const out = []; let at = a; for (const [s, e] of unionOf(busy)) { if (e <= at) continue; if (s >= b) break; if (s > at) out.push([at, s]); at = Math.max(at, e); } if (at < b) out.push([at, b]); return out; };
   const inter = (x, y) => unionOf(x).flatMap(a => unionOf(y).map(b => [Math.max(a[0], b[0]), Math.min(a[1], b[1])])).filter(s => s[1] > s[0]);
   // Moments où aucun des deux n'est occupé, entre deux heures de la journée.
   function freeSlots(occ, day, a, b, min) {
-    const busy = occ.filter(o => o.ev.kind === 'event' && o.ev.busy).map(o => segment(o, day)).filter(Boolean);
+    const busy = occ.filter(o => o.ev.kind === 'event' && (o.ev.busy || (o.reply && o.reply.a === 'oui'))).map(o => segment(o, day)).filter(Boolean);
     return minus(a, b, busy).filter(s => s[1] - s[0] >= min);
   }
   // Moments où les deux ont dit être disponibles (« dispo » ou « envie de se voir »).
@@ -161,6 +174,6 @@ const Core = (() => {
     return JSON.parse(dec.decode(plain));
   }
 
-  return { iso, parse, addDays, diffDays, weekday, monday, mins, hhmm, emptyShared, emptyPerso, merge, stable, split, join, occurrences, expand, segment, lanes, freeSlots, bothOpen, b64, unb64, newSalt, derive, seal, open, ITER };
+  return { iso, parse, addDays, diffDays, weekday, monday, mins, hhmm, emptyShared, emptyPerso, merge, stable, split, join, occurrences, expand, segment, lanes, replyKey, startOf, replyOf, freeSlots, bothOpen, b64, unb64, newSalt, derive, seal, open, ITER };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

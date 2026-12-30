@@ -38,3 +38,8 @@ t('chiffrement',async()=>{const s=C.newSalt(),k=await C.derive('une phrase été
  a(!JSON.stringify(f).includes('SECRET'));a.equal((await C.open('commun.json',k2,f)).m,'SECRET');
  await a.rejects(C.open('perso-a.json',k,f));await a.rejects(C.open('commun.json',await C.derive('autre',s),f));await a.rejects(C.derive('x',s,1000));
  const big={m:'é'.repeat(2e6)};a.equal((await C.open('c',k,JSON.parse(await C.seal('c',k,big)))).m.length,2e6);});
+t('reponses',()=>{const e=ev({tag:'bienvenue',by:'A'}),o={ev:e,date:'2027-01-04'},R={x:{by:'B',a:'oui',at:'2027-01-04 10:00'}};
+ a.deepEqual(C.replyOf(R,o),{by:'B',a:'oui',moved:false});a.equal(C.replyOf({},o),null);a.equal(C.replyOf(R,{ev:{...e,tag:'perso'},date:o.date}),null);
+ a.deepEqual(C.replyOf(R,{ev:{...e,time:'11:00'},date:o.date}),{by:'B',a:'peut',moved:true});
+ const s={...e,rec:{freq:'week'}},S={'x|2027-01-11':{by:'B',a:'peut',at:'2027-01-11 10:00'}};a.equal(C.replyOf(S,{ev:s,date:'2027-01-04'}),null);a.equal(C.replyOf(S,{ev:s,date:'2027-01-11'}).a,'peut');
+ a.deepEqual(C.freeSlots([{ev:{...e,busy:false},date:o.date,endDate:o.date,reply:{a:'oui'}}],o.date,540,720,30),[[540,600],[660,720]]);});
