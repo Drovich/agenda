@@ -15,4 +15,4 @@ Clé : PBKDF2-SHA256, 600 000 itérations. Contenu : AES-256-GCM. L'hébergeur v
 - un événement d'abord partagé puis rendu invisible reste dans l'historique du dépôt, lisible avec le mot de passe partagé ;
 - sur le téléphone, les données sont protégées par le verrouillage du téléphone.
 
-Mise à jour : changer `VERSION` dans `sw.js` et `app.js`. Tests : `node --test tests/`.
+Mise à jour : changer `VERSION` dans `sw.js` et `app.js`. Tests : `node --test`.
