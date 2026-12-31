@@ -15,9 +15,10 @@ const Core = (() => {
   /* ---------- documents ----------
      commun : { people: {id: {name, updatedAt}}, events: {id: …}, replies: {clé: {by, a, at, updatedAt}},
                 comments: {clé~personne: {by, text, updatedAt}} }
-     perso  : { notes: {id: {motif, note, updatedAt}}, events: {id: …}, settings: {main: …} } */
+     perso  : { notes: {id: {motif, note, cat, updatedAt}}, events: {id: …}, settings: {main, rescue, alias},
+                cats: {id: {name, updatedAt}} } (les catégories ne quittent jamais le perso) */
   const emptyShared = () => ({ people: {}, events: {}, replies: {}, comments: {} });
-  const emptyPerso = () => ({ notes: {}, events: {}, settings: {} });
+  const emptyPerso = () => ({ notes: {}, events: {}, settings: {}, cats: {} });
   // Pour chaque élément, la modification la plus récente gagne. À égalité, le choix doit être
   // le même sur les deux téléphones : on compare alors le contenu.
   function merge(base, ...docs) {
@@ -42,7 +43,7 @@ const Core = (() => {
     const when = {}; for (const k of TIME) if (ev[k] !== undefined && ev[k] !== null) when[k] = ev[k];
     const base = { id: ev.id, by: me, kind: ev.kind, busy: !!ev.busy, ...when, updatedAt: now };
     const gone = { id: ev.id, deleted: true, updatedAt: now };
-    const note = { note: ev.note || '', updatedAt: now };
+    const note = { note: ev.note || '', ...(ev.cat ? { cat: ev.cat } : {}), updatedAt: now };
     if (ev.kind !== 'event') return { shared: { ...base, busy: false, title: ev.title || '', notes: ev.notes || '' }, note, hidden: gone };
     switch (ev.vis) {
       case 'partage': return { shared: { ...base, title: ev.title, tag: ev.tag, notes: ev.notes || '' }, note, hidden: gone };
@@ -57,7 +58,7 @@ const Core = (() => {
     for (const e of Object.values(shared.events)) {
       if (e.deleted) continue;
       const n = perso.notes[e.id] || {}, mine = e.by === me;
-      const v = { ...e, mine, note: n.note || '', notes: e.notes || '', tag: e.tag || 'perso' };
+      const v = { ...e, mine, note: n.note || '', cat: n.cat, notes: e.notes || '', tag: e.tag || 'perso' };
       if (!mine) { v.vis = e.opaque ? 'occupe' : 'partage'; v.title = e.opaque ? 'Occupé' : e.title; }
       else if (e.opaque) { v.vis = 'occupe'; v.title = n.motif || 'Occupé'; }
       else if (n.motif) { v.vis = 'masque'; v.cover = e.title; v.title = n.motif; }
@@ -65,7 +66,8 @@ const Core = (() => {
       list.push(v);
     }
     for (const e of Object.values(perso.events)) if (!e.deleted) {
-      list.push({ ...e, by: me, mine: true, vis: 'invisible', tag: 'perso', notes: '', note: (perso.notes[e.id] || {}).note || '' });
+      const n = perso.notes[e.id] || {};
+      list.push({ ...e, by: me, mine: true, vis: 'invisible', tag: 'perso', notes: '', note: n.note || '', cat: n.cat });
     }
     return list;
   }

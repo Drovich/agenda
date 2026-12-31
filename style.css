@@ -47,10 +47,13 @@ label.check{display:flex;gap:10px;align-items:center;color:var(--fg);font-size:1
 .seg button.on{background:var(--dt);color:var(--fg);font-weight:600}
 .arrows{display:flex;gap:4px;margin-left:auto}
 .arrows button{padding:7px 11px;font-size:14px;background:var(--card);color:var(--fg);border-color:var(--line)}
-.who{display:flex;gap:6px;width:100%}
+.who{display:flex;gap:6px;width:100%;overflow-x:auto;scrollbar-width:none}
 .who button{display:flex;align-items:center;gap:6px;background:none;border:0;color:var(--fg);font-size:13px;padding:4px 8px 4px 0}
+.who button{flex:none;white-space:nowrap}
+.who button.cat{border:1px solid var(--mut);border-radius:99px;padding:3px 10px;background:var(--card)}
+.who button.cat.off{border-style:dashed;background:none}
+.catrow{display:flex;gap:8px;align-items:center;margin-top:8px}.catrow span{flex:1;min-width:0;overflow-wrap:anywhere}.catrow button{padding:7px 11px;font-size:14px}
 .who button.off{color:var(--mut);text-decoration:line-through}
-.who .key{display:flex;align-items:center;gap:6px;font-size:13px;padding:4px 0}
 .dot{width:11px;height:11px;border-radius:3px;background:var(--c);flex:none;display:inline-block}
 .a{--c:var(--a);--t:var(--at)}.b{--c:var(--b);--t:var(--bt)}.d{--c:var(--d);--t:var(--dt)}
 .off .dot{background:transparent;box-shadow:inset 0 0 0 2px var(--mut)}
