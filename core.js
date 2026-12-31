@@ -16,9 +16,10 @@ const Core = (() => {
      commun : { people: {id: {name, updatedAt}}, events: {id: …}, replies: {clé: {by, a, at, updatedAt}},
                 comments: {clé~personne: {by, text, updatedAt}}, cats: {id: {name, by, updatedAt}} }
      perso  : { notes: {id: {motif, note, place, cat, updatedAt}}, events: {id: …}, settings: {main, rescue, alias},
-                cats: {id: {name, updatedAt}} } (ici, les catégories perso) */
+                cats: {id: {name, updatedAt}} } (ici, les catégories perso)
+              + log : ce que l'autre a changé, déduit à la synchronisation */
   const emptyShared = () => ({ people: {}, events: {}, replies: {}, comments: {}, cats: {} });
-  const emptyPerso = () => ({ notes: {}, events: {}, settings: {}, cats: {} });
+  const emptyPerso = () => ({ notes: {}, events: {}, settings: {}, cats: {}, log: {} });
   // Pour chaque élément, la modification la plus récente gagne. À égalité, le choix doit être
   // le même sur les deux téléphones : on compare alors le contenu.
   function merge(base, ...docs) {

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -109,7 +109,7 @@ async function syncOne(which) {
     const got = await getFile(cfg, name), k = keys[which];
     if (got && got.file.salt !== k.salt) throw new Locked(name);
     const remote = got && await openOr(name, k, got.file);
-    d.set(C.merge(d.empty(), d.get(), remote)); // relu après les attentes : une saisie faite entre-temps est gardée
+    if (which === 'perso') { perso = C.merge(C.emptyPerso(), perso, remote); prune(); } else absorb(C.merge(C.emptyShared(), shared, remote)); // relu après les attentes : une saisie faite entre-temps est gardée
     const snap = C.stable(d.get());
     if (remote && C.stable(C.merge(d.empty(), remote)) === snap && rescueFresh(which, got.file)) return;
     if (await putFile(cfg, name, await sealFor(which, name, k, JSON.parse(snap)), got ? got.sha : undefined)) return;
@@ -141,12 +141,12 @@ const later = () => { clearTimeout(timer); status('…'); timer = setTimeout(syn
 
 /* ---------- modifications ---------- */
 const stamp = old => Math.max(Date.now(), ((old && old.updatedAt) || 0) + 1);
-const same = (a, b) => a && C.stable({ ...a, updatedAt: 0 }) === C.stable({ ...b, updatedAt: 0 });
+const same = (a, b) => a && C.stable({ ...a, updatedAt: 0, ed: 0 }) === C.stable({ ...b, updatedAt: 0, ed: 0 });
 // N'écrit que ce qui change. Un événement jamais partagé ne laisse aucune trace dans le commun.
 function write(part, id, v) {
   const old = part[id];
   if (!old && (v.deleted || (part === perso.notes && !v.note && !v.motif && !v.cat && !v.place))) return;
-  if (!same(old, v)) part[id] = { ...v, updatedAt: stamp(old) };
+  if (!same(old, v)) part[id] = { ...v, updatedAt: stamp(old), ...(Object.values(shared).includes(part) ? { ed: me } : {}) }; // ed : qui a fait la modification
 }
 // Sur un événement de l'autre, ma catégorie n'est notée que si elle diffère de la commune déjà mise.
 const ownCat = (id, cat) => cat && cat !== (shared.events[id] || {}).cat ? { cat } : {};
@@ -159,6 +159,8 @@ function save(ev) {
   } else {
     const p = outgoing(ev, 0);
     write(perso.notes, ev.id, p.note); write(perso.events, ev.id, p.hidden); write(shared.events, ev.id, p.shared);
+    // Devenu invisible : mes notes destinées à l'autre n'ont plus rien à faire dans le commun.
+    if (p.shared.deleted) for (const [k, v] of Object.entries(shared.comments)) if (k.split(/[|~]/)[0] === ev.id && v.by === me) write(shared.comments, k, { ...v, text: '' });
   }
 }
 function erase(ev) {
@@ -218,6 +220,70 @@ function seenBy(ev) {
   const [v] = C.join({ events: { x: s } }, C.emptyPerso(), 'autre');
   const lines = v ? [`${titleOf(v)} · ${when(v, v.date, v.endDate)}`, v.kind === 'event' && !v.opaque && v.tag !== 'perso' ? TAGS[v.tag] : '', v.place && pin(v), v.cat && 'Catégorie : ' + catName(v.cat), v.notes] : ['Rien : tu apparais libre à ce moment-là.'];
   return h('div', { class: 'seen' }, h('b', {}, `Ce que voit ${otherName()}`), lines.filter(Boolean).map(l => h('div', {}, l)));
+}
+
+/* ---------- nouveautés ----------
+   Rien de plus n'est envoyé : à chaque synchronisation, on compare l'ancien commun et le nouveau.
+   Le résultat est rangé dans le perso, pour suivre d'un appareil à l'autre. */
+const KEEP = 60 * 864e5;
+function prune() {
+  const list = Object.entries(perso.log).sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? 1 : -1));
+  list.forEach(([k, v], i) => { if (i >= 300 || v.at < Date.now() - KEEP) delete perso.log[k]; });
+}
+function absorb(next) {
+  const old = shared, found = changes(old, next);
+  shared = next;
+  for (const [k, v] of found) if (!perso.log[k] && v.at > Date.now() - KEEP) { perso.log[k] = { ...v, updatedAt: Date.now() }; again = true; }
+}
+function changes(old, next) {
+  const out = [], label = e => e.opaque ? 'Occupé' : titleOf(e), mine = new Map(all().map(e => [e.id, e]));
+  const fresh = (part, f) => { for (const [k, b] of Object.entries(next[part])) { const a = old[part][k]; if (!a || b.updatedAt > a.updatedAt) f(k, a, b); } };
+  fresh('events', (id, a, b) => {
+    const had = a && !a.deleted, by = b.ed || b.by || (had && a.by);
+    if (!by || by === me) return;
+    const put = (type, e, text) => out.push([`e:${id}:${b.updatedAt}`, { by, at: b.updatedAt, type, id, date: e.date, title: (mine.get(id) || {}).mine ? titleOf(mine.get(id)) : label(e), text }]);
+    if (b.deleted) return had ? put('del', a, when(a, a.date, a.endDate)) : undefined;
+    if (!had) return put('add', b, [when(b, b.date, b.endDate), repeat(b), b.place].filter(Boolean).join(' · '));
+    const diff = [], arrow = (n, x, y) => { if (x !== y) diff.push(`${n} : ${x || 'aucun'} → ${y || 'aucun'}`); };
+    arrow('titre', label(a), label(b)); arrow('horaire', when(a, a.date, a.endDate), when(b, b.date, b.endDate)); arrow('lieu', a.place, b.place);
+    arrow('répétition', repeat(a), repeat(b));
+    if (a.tag !== b.tag && a.tag && b.tag) arrow('type', TAGS[a.tag], TAGS[b.tag]);
+    if ((a.notes || '') !== (b.notes || '')) diff.push(b.notes ? 'notes communes : ' + b.notes : 'notes communes effacées');
+    const cut = (b.ex || []).filter(d => !(a.ex || []).includes(d)); if (cut.length && a.date === b.date) diff.push('plus le ' + cut.map(d => fmt(d)).join(', '));
+    if (diff.length) put('mod', b, diff.join('\n'));
+  });
+  for (const [part, field] of [['replies', 'a'], ['comments', 'text']]) {
+    const hits = [];
+    fresh(part, (k, a, b) => { const x = (a && a[field]) || '', y = b[field] || ''; if (b.by !== me && (b.ed || b.by) === b.by && x !== y) hits.push({ k, x, y, b }); });
+    // Une réponse ou une note qui a suivi une série décalée n'est pas une nouveauté.
+    const moved = h1 => hits.some(h2 => h2 !== h1 && h2.k.split(/[|~]/)[0] === h1.k.split(/[|~]/)[0] && ((h1.y && !h1.x && !h2.y && h2.x === h1.y) || (!h1.y && !h2.x && h2.y === h1.x)));
+    for (const { k, y, b } of hits.filter(x => !moved(x))) {
+      const [id, d] = k.split('~')[0].split('|'), e = mine.get(id) || next.events[id];
+      if (!e || e.deleted) continue;
+      out.push([`${part[0]}:${k}:${b.updatedAt}`, { by: b.by, at: b.updatedAt, type: part === 'comments' ? (y ? 'note' : 'unnote') : (y || 'non'), id, date: d || e.date, title: titleOf(e), text: part === 'comments' ? y : '' }]);
+    }
+  }
+  return out;
+}
+const DID = { add: 'a ajouté', mod: 'a modifié', del: 'a retiré', note: 'a laissé une note sur', unnote: 'a effacé sa note sur', oui: 'vient à', peut: 'vient peut-être à', non: 'ne vient plus à' };
+const seenAt = () => (perso.settings.seen || { at: 0 }).at;
+const unread = () => Object.values(perso.log).filter(v => v.updatedAt > seenAt()).length;
+function news() {
+  $('title').textContent = 'Nouveautés';
+  const list = Object.values(perso.log).sort((a, b) => b.at - a.at).slice(0, 100); let day = '';
+  const open = v => {
+    const e = all().find(x => x.id === v.id); if (!e) return;
+    const o = spread([e], v.date, C.addDays(v.date, 400)).find(x => x.date >= v.date) || { ev: e, date: e.date, endDate: e.endDate || e.date, reply: null };
+    details(o);
+  };
+  return h('div', { class: 'narrow' }, h('p', { class: 'hint' }, `Ce que ${otherName()} a changé et que tu peux voir, sur 60 jours.`),
+    !list.length && h('p', { class: 'mut' }, 'Rien pour l’instant.'),
+    list.map(v => {
+      const t = new Date(v.at), d = C.iso(t), head = d !== day && h('h2', {}, d === today() ? 'Aujourd’hui' : d === C.addDays(today(), -1) ? 'Hier' : fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })); day = d;
+      const on = v.date && !['add', 'mod', 'del'].includes(v.type) ? ` (${fmt(v.date)})` : '';
+      return [head, h('button', { type: 'button', class: cx('li', (shared.people[v.by] || { color: 'a' }).color, v.updatedAt > ui.since && 'new'), onclick: () => open(v) },
+        h('span', {}, `${nameOf(v.by)} ${DID[v.type]} « ${v.title} »${on}`, v.text && v.text.split('\n').map(l => h('small', {}, l))), h('small', {}, t.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })))];
+    }));
 }
 
 /* ---------- calendrier ---------- */
@@ -314,14 +380,22 @@ function duo() {
 }
 
 /* ---------- feuilles ---------- */
-const sheet = (...kids) => { const d = $('sheet'); d.replaceChildren(h('div', { class: 'in' }, kids)); if (!d.open) d.showModal(); d.scrollTop = 0; };
+let typed = false; // du texte a été saisi dans la feuille ouverte
+const sheet = (...kids) => { const d = $('sheet'); d.replaceChildren(h('div', { class: 'in' }, kids)); if (!d.open) d.showModal(); d.scrollTop = 0; typed = false; };
 const shut = () => $('sheet').close();
 const top_ = t => h('div', { class: 'top' }, h('h2', {}, t), btn('×', shut, 'x', { 'aria-label': 'Fermer' }));
+// L'événement « close » arrive parfois après la réouverture de la même fenêtre : on l'ignore alors.
+let settled = null;
+function settle(d, done) {
+  if (settled) settled();
+  const end = () => { d.removeEventListener('close', on); settled = null; done(); }, on = () => { if (!d.open) end(); };
+  settled = end; d.addEventListener('close', on);
+}
 function ask(title, options) {
   return new Promise(ok => {
     const d = $('ask'); let val = null;
     d.replaceChildren(h('div', { class: 'in stack' }, h('h2', {}, title), options.map(([v, t, c]) => btn(t, () => { val = v; d.close(); }, c)), btn('Annuler', () => d.close(), 'ghost')));
-    d.addEventListener('close', () => ok(val), { once: true });
+    settle(d, () => ok(val));
     d.showModal();
   });
 }
@@ -330,7 +404,7 @@ function askCat(title, c) {
     const d = $('ask'), i = h('input', { type: 'text', value: c ? c.name : '', maxLength: 30, 'aria-label': title }), pub = h('input', { type: 'checkbox', checked: !!(c && c.pub) }); let val = null;
     const mineToo = !c || !c.pub || c.by === me; // seul son auteur peut rendre perso une catégorie commune
     d.replaceChildren(h('form', { class: 'in', onsubmit: e => { e.preventDefault(); const name = i.value.trim(); val = name ? { name, pub: pub.checked } : null; d.close(); } }, h('h2', {}, title), i, mineToo && [h('label', { class: 'check' }, pub, `Commune avec ${otherName()}`), h('p', { class: 'hint' }, `${otherName()} la verra sur tes événements partagés et pourra s’en servir. Jamais sur un motif masqué, un « occupé » ou un invisible.`)], h('div', { class: 'acts' }, btn('Annuler', () => d.close(), 'ghost'), h('button', { type: 'submit' }, 'Enregistrer'))));
-    d.addEventListener('close', () => ok(val), { once: true });
+    settle(d, () => ok(val));
     d.showModal(); i.focus();
   });
 }
@@ -355,22 +429,23 @@ function catPicker(get, set) {
 const SCOPE = [['one', 'Cette fois seulement'], ['next', 'Celle-ci et les suivantes'], ['all', 'Toute la série']];
 
 function details(o) {
-  const e = o.ev, note = h('textarea', { rows: 2, value: e.note }), mineC = shared.comments[commentKey(e, o.date, me)], talk = !e.mine && !canEdit(e);
+  const e = o.ev, note = h('textarea', { rows: 2, value: e.note }), mineC = shared.comments[commentKey(e, o.date, me)], talk = e.vis !== 'invisible' && !!other();
   const word = h('textarea', { rows: 2, value: (mineC && mineC.text) || '' });
   let cat = e.cat;
-  const keep = () => { const { cat: _, ...rest } = perso.notes[e.id] || {}; write(perso.notes, e.id, { ...rest, note: note.value.trim(), ...ownCat(e.id, cat) }); if (talk) comment(o, word.value.trim()); };
+  const keep = () => { if (talk) comment(o, word.value.trim()); if (e.mine || e.kind === 'repas') return; const { cat: _, ...rest } = perso.notes[e.id] || {}; write(perso.notes, e.id, { ...rest, note: note.value.trim(), ...ownCat(e.id, cat) }); };
   sheet(top_(mark(e) + titleOf(e)),
     h('p', {}, when(e, o.date, o.endDate)), e.place && h('p', {}, pin(e)), e.rec && h('p', { class: 'mut' }, repeat(e)),
     h('p', { class: 'mut' }, [nameOf(e.by), e.kind === 'event' && (e.mine || e.vis !== 'occupe') && { perso: 'perso', deux: 'à deux', bienvenue: e.mine ? `${otherName()} est bienvenu·e` : 'tu es bienvenu·e, sans obligation' }[e.tag], e.mine && e.kind === 'event' && VIS[e.vis][0].toLowerCase(), catName(e.cat), e.kind === 'event' && !e.busy && 'ne bloque pas le créneau'].filter(Boolean).join(' · ')),
     e.notes && h('p', {}, e.notes),
-    commentsOn(o).filter(c => c.by !== me || !talk).map(c => h('p', {}, h('span', { class: 'mut' }, c.by === me ? 'Ta note : ' : `Note de ${nameOf(c.by)} : `), c.text)),
+    commentsOn(o).filter(c => c.by !== me).map(c => h('p', {}, h('span', { class: 'mut' }, `Note de ${nameOf(c.by)} : `), c.text)),
     e.mine && o.reply && h('p', {}, h('b', {}, replyText(o))),
     !e.mine && e.tag === 'bienvenue' && [o.reply && o.reply.moved && h('p', { class: 'warn' }, 'L’horaire a changé depuis ta réponse : confirme-la.'),
       h('div', { class: 'chips' }, [['oui', 'Je viens'], ['peut', 'Peut-être']].map(([v, t]) => { const on = !!(o.reply && !o.reply.moved && o.reply.a === v); return btn(t, () => { keep(); answer(o, on ? '' : v); shut(); commit(); }, on ? 'on' : '', { 'aria-pressed': String(on) }); })),
       e.rec && h('p', { class: 'hint' }, 'Ta réponse vaut pour cette date seulement.')],
+    talk && [h('label', {}, `Note pour ${otherName()} (vous la voyez tous les deux)`, word), e.rec && h('p', { class: 'hint' }, 'Pour cette date seulement.')],
     e.kind === 'repas' ? null : e.mine ? [e.note && h('p', {}, h('span', { class: 'mut' }, 'Note perso : '), e.note), seenBy({ ...e, date: o.date, endDate: o.endDate, rec: null })]
-      : [talk && h('label', {}, `Note pour ${nameOf(e.by)} (vous la voyez tous les deux)`, word), talk && e.rec && h('p', { class: 'hint' }, 'Pour cette date seulement.'),
-        h('label', {}, 'Ma note perso (toi seul·e la vois)', note), e.kind !== 'repas' && catPicker(() => cat, v => { cat = v; }), btn('Enregistrer', () => { keep(); shut(); commit(); }, 'ghost wide')],
+      : [h('label', {}, 'Ma note perso (toi seul·e la vois)', note), e.kind !== 'repas' && catPicker(() => cat, v => { cat = v; })],
+    (talk || !e.mine) && btn('Enregistrer', () => { keep(); shut(); commit(); }, 'ghost wide'),
     (e.kind === 'dispo' || e.kind === 'envie') && btn('Prévoir quelque chose', () => form({ date: o.date, time: e.allDay ? '19:00' : e.time, len: e.allDay ? 120 : Math.min(120, C.segment(o, o.date)[1] - C.mins(e.time)), tag: 'deux', vis: 'partage' }), 'wide'),
     canEdit(e) && h('div', { class: 'acts' }, btn('Supprimer', () => remove(o), 'danger'), btn('Modifier', () => form(e, o))));
 }
@@ -537,7 +612,7 @@ async function rekey(which, password) {
   const k = await C.derive(password, C.newSalt());
   for (let i = 0; i < 5; i++) {
     const got = await getFile(cfg, name);
-    if (got) d.set(C.merge(d.empty(), d.get(), await openOr(name, keys[which], got.file).catch(() => { throw new Error('Saisis d’abord le mot de passe actuel.'); })));
+    if (got) (which === 'shared' ? absorb : d.set)(C.merge(d.empty(), d.get(), await openOr(name, keys[which], got.file).catch(() => { throw new Error('Saisis d’abord le mot de passe actuel.'); })));
     if (await putFile(cfg, name, await sealFor(which, name, k, d.get()), got ? got.sha : undefined)) { keys[which] = k; await store('keys', keys); await persist(); sync(); return; }
   }
   throw new Error('Conflit, réessaie.');
@@ -647,25 +722,46 @@ function setup() {
 /* ---------- affichage ---------- */
 function render() {
   const ready = !!(cfg && me);
-  $('nav').hidden = $('gear').hidden = !ready;
+  $('nav').hidden = $('gear').hidden = $('bell').hidden = !ready;
   if (!ready) return setup();
+  if (ui.tab === 'log' && unread()) { write(perso.settings, 'seen', { at: Date.now() }); persist(); later(); } // affichées, donc lues
+  const n = unread(); $('count').hidden = !n; $('count').textContent = n > 99 ? '99+' : n; $('bell').setAttribute('aria-label', n ? `Nouveautés, ${n} non lue${n > 1 ? 's' : ''}` : 'Nouveautés');
   for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === ui.tab);
-  $('main').replaceChildren(...[locked && unlockCard(), !locked && !perso.settings.rescue && rescueCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : prefs()].flat(9).filter(Boolean));
+  $('main').replaceChildren(...[locked && unlockCard(), !locked && !perso.settings.rescue && rescueCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : ui.tab === 'log' ? news() : prefs()].flat(9).filter(Boolean));
 }
-for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
+for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => { if (b.dataset.tab === 'log') ui.since = seenAt(); ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
 $('add').addEventListener('click', () => { const t = new Date(), d = ui.tab === 'cal' && !(ui.view === 'week' && C.monday(ui.day) === C.monday(today())) ? ui.day : today(); form({ date: d, time: C.hhmm(Math.min(23, t.getHours() + 1) * 60) }); });
+/* ---------- flèche « retour » du téléphone ----------
+   Une étape d'avance est gardée dans l'historique : le retour la consomme au lieu de quitter l'appli.
+   Elle est remise au toucher suivant, car le navigateur ignore celles ajoutées sans geste. */
+async function leaveSheet() {
+  if (typed && !await ask('Abandonner ce que tu as écrit ?', [['ok', 'Abandonner', 'danger']])) return;
+  shut();
+}
+const guard = () => { if (!history.state || !history.state.guard) history.pushState({ guard: true }, ''); };
+for (const t of ['pointerup', 'keydown']) document.addEventListener(t, guard, true);
+window.addEventListener('popstate', () => {
+  if ($('ask').open) $('ask').close();
+  else if ($('sheet').open) leaveSheet();
+  else if (cfg && me && ui.tab !== 'cal') { ui.tab = 'cal'; render(); window.scrollTo(0, 0); }
+});
+$('sheet').addEventListener('input', () => { typed = true; });
+$('sheet').addEventListener('cancel', e => { if (e.target === $('sheet') && typed) { e.preventDefault(); if (!$('ask').open) leaveSheet(); } });
+window.addEventListener('pageshow', e => { if (e.persisted) { render(); sync(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 window.addEventListener('online', sync);
 window.addEventListener('offline', () => status('hors ligne'));
 setInterval(() => { if (!document.hidden) sync(); }, 60000);
 
 (async () => {
+  // Jamais d'écran vide : si le stockage du téléphone ne répond pas, on propose de relancer.
+  const slow = setTimeout(() => $('main').replaceChildren(h('div', { class: 'card narrow' }, h('p', {}, 'L’ouverture prend trop de temps. Tes données sont toujours là.'), btn('Relancer', () => location.reload(), 'wide'))), 4000);
   try {
     const [c, m, k, s, p, v, off] = await Promise.all(['cfg', 'me', 'keys', 'shared', 'perso', 'view', 'off'].map(load));
     if (c && m && k) { cfg = c; me = m; keys = k; shared = C.merge(C.emptyShared(), s); perso = C.merge(C.emptyPerso(), p); }
     if (v) ui.view = v;
     if (off) ui.off = off;
-  } catch (e) { $('main').replaceChildren(h('p', { class: 'warn' }, 'Ce navigateur bloque le stockage local (navigation privée ?). L’agenda en a besoin.')); return; }
-  render(); sync();
+  } catch (e) { clearTimeout(slow); $('main').replaceChildren(h('p', { class: 'warn' }, 'Ce navigateur bloque le stockage local (navigation privée ?). L’agenda en a besoin.')); return; }
+  clearTimeout(slow); render(); sync();
 })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
