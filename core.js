@@ -13,9 +13,10 @@ const Core = (() => {
   const hhmm = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 
   /* ---------- documents ----------
-     commun : { people: {id: {name, updatedAt}}, events: {id: …}, replies: {clé: {by, a, at, updatedAt}} }
+     commun : { people: {id: {name, updatedAt}}, events: {id: …}, replies: {clé: {by, a, at, updatedAt}},
+                comments: {clé~personne: {by, text, updatedAt}} }
      perso  : { notes: {id: {motif, note, updatedAt}}, events: {id: …}, settings: {main: …} } */
-  const emptyShared = () => ({ people: {}, events: {}, replies: {} });
+  const emptyShared = () => ({ people: {}, events: {}, replies: {}, comments: {} });
   const emptyPerso = () => ({ notes: {}, events: {}, settings: {} });
   // Pour chaque élément, la modification la plus récente gagne. À égalité, le choix doit être
   // le même sur les deux téléphones : on compare alors le contenu.
@@ -36,7 +37,7 @@ const Core = (() => {
   /* ---------- visibilité ----------
      Seul endroit qui décide de ce qui part dans le document commun.
      L'autre ne peut pas savoir qu'un titre est une façade : rien ne l'indique dans le commun. */
-  const TIME = ['date', 'time', 'endDate', 'endTime', 'allDay', 'rec', 'ex'];
+  const TIME = ['date', 'time', 'endDate', 'endTime', 'allDay', 'rec', 'ex', 'meal'];
   function split(ev, me, now) {
     const when = {}; for (const k of TIME) if (ev[k] !== undefined && ev[k] !== null) when[k] = ev[k];
     const base = { id: ev.id, by: me, kind: ev.kind, busy: !!ev.busy, ...when, updatedAt: now };
@@ -96,8 +97,10 @@ const Core = (() => {
     }
     return out;
   }
+  // Un repas n'a pas d'heure, mais se range à midi ou au soir dans la journée.
+  const rank = e => e.meal ? (e.meal === 'midi' ? 720 : 1170) : e.allDay ? -1 : mins(e.time);
   const expand = (events, from, to) => events.flatMap(e => occurrences(e, from, to))
-    .sort((a, b) => a.date.localeCompare(b.date) || (a.ev.allDay ? -1 : mins(a.ev.time)) - (b.ev.allDay ? -1 : mins(b.ev.time)));
+    .sort((a, b) => a.date.localeCompare(b.date) || rank(a.ev) - rank(b.ev));
   // Minutes occupées par une occurrence dans un jour donné, ou null.
   function segment(o, day) {
     if (day < o.date || day > o.endDate) return null;
@@ -145,7 +148,7 @@ const Core = (() => {
   // Moments où les deux ont dit être disponibles (« dispo » ou « envie de se voir »).
   function bothOpen(occ, day, people) {
     if (people.length < 2) return [];
-    const of = p => occ.filter(o => o.ev.kind !== 'event' && o.ev.by === p).map(o => segment(o, day)).filter(Boolean);
+    const of = p => occ.filter(o => (o.ev.kind === 'dispo' || o.ev.kind === 'envie') && o.ev.by === p).map(o => segment(o, day)).filter(Boolean);
     return inter(of(people[0]), of(people[1]));
   }
 
