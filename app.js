@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -356,7 +356,7 @@ function details(o) {
       e.rec && h('p', { class: 'hint' }, 'Ta réponse vaut pour cette date seulement.')],
     e.kind === 'repas' ? null : e.mine ? [e.note && h('p', {}, h('span', { class: 'mut' }, 'Note perso : '), e.note), seenBy({ ...e, date: o.date, endDate: o.endDate, rec: null })]
       : [talk && h('label', {}, `Note pour ${nameOf(e.by)} (vous la voyez tous les deux)`, word), talk && e.rec && h('p', { class: 'hint' }, 'Pour cette date seulement.'),
-        h('label', {}, 'Ma note perso (toi seul·e la vois)', note), e.kind === 'event' && catPicker(() => cat, v => { cat = v; }), btn('Enregistrer', () => { keep(); shut(); commit(); }, 'ghost wide')],
+        h('label', {}, 'Ma note perso (toi seul·e la vois)', note), e.kind !== 'repas' && catPicker(() => cat, v => { cat = v; }), btn('Enregistrer', () => { keep(); shut(); commit(); }, 'ghost wide')],
     (e.kind === 'dispo' || e.kind === 'envie') && btn('Prévoir quelque chose', () => form({ date: o.date, time: e.allDay ? '19:00' : e.time, len: e.allDay ? 120 : Math.min(120, C.segment(o, o.date)[1] - C.mins(e.time)), tag: 'deux', vis: 'partage' }), 'wide'),
     canEdit(e) && h('div', { class: 'acts' }, btn('Supprimer', () => remove(o), 'danger'), btn('Modifier', () => form(e, o))));
 }
@@ -398,7 +398,7 @@ function form(src, occ) {
   const L = { title: h('label', {}, lt, title), cover: h('label', {}, `Titre affiché à ${otherName()}`, cover), busy: h('label', { class: 'check' }, busy, 'Bloque le créneau'), vis: h('div', {}, h('label', {}, `Ce que voit ${otherName()}`), vis), tag: h('div', {}, h('label', {}, 'Type'), tags), rec: h('div', {}, h('label', {}, 'Jours'), wd), until: h('label', {}, 'Jusqu’au (facultatif)', end), notes: h('label', {}, 'Notes communes', notes), note: h('label', {}, ln, note), cat: catPicker(() => f.cat, v => { f.cat = v; }), seen: h('div') };
 
   function read() {
-    const ev = { id: old ? old.id : 'x', by: old ? old.by : me, kind: f.kind, vis: f.kind === 'event' ? f.vis : 'partage', tag: f.tag, cat: f.kind === 'event' ? f.cat : undefined, title: title.value.trim(), cover: cover.value.trim(), notes: notes.value.trim(), note: note.value.trim(), busy: busy.checked, date: d1.value, endDate: d2.value || d1.value, allDay: allDay.checked || null, time: allDay.checked ? null : t1.value, endTime: allDay.checked ? null : t2.value, rec: null, ex: null };
+    const ev = { id: old ? old.id : 'x', by: old ? old.by : me, kind: f.kind, vis: f.kind === 'event' ? f.vis : 'partage', tag: f.tag, cat: f.kind === 'repas' ? undefined : f.cat, title: title.value.trim(), cover: cover.value.trim(), notes: notes.value.trim(), note: note.value.trim(), busy: busy.checked, date: d1.value, endDate: d2.value || d1.value, allDay: allDay.checked || null, time: allDay.checked ? null : t1.value, endTime: allDay.checked ? null : t2.value, rec: null, ex: null };
     if (f.kind === 'repas') return { ...ev, busy: false, allDay: true, time: null, endTime: null, endDate: ev.date, meal: f.meal };
     // Une fin plus tôt que le début, le même jour, veut dire « le lendemain ».
     if (!ev.allDay && ev.endDate === ev.date && ev.endTime < ev.time) ev.endDate = C.addDays(ev.date, 1);
@@ -420,7 +420,7 @@ function form(src, occ) {
     kinds.hidden = !!old; t1.hidden = t2.hidden = allDay.checked || food; meal.hidden = !food; whole.hidden = fin.hidden = again_.hidden = L.note.hidden = L.seen.hidden = food;
     lstart.textContent = food ? 'Jour' : 'Début';
     L.vis.hidden = !isEv || foreign; L.cover.hidden = !isEv || foreign || f.vis !== 'masque'; L.tag.hidden = !open || foreign;
-    L.cat.hidden = !isEv; L.busy.hidden = !isEv || f.vis === 'occupe'; L.notes.hidden = isEv && f.vis !== 'partage' && !foreign;
+    L.cat.hidden = food; L.busy.hidden = !isEv || f.vis === 'occupe'; L.notes.hidden = isEv && f.vis !== 'partage' && !foreign;
     L.rec.hidden = !freq.value.startsWith('week'); L.until.hidden = !freq.value; if (food) L.rec.hidden = L.until.hidden = true;
     lt.textContent = food ? 'Ce qu’on voudrait manger' : !isEv ? 'Précision (facultatif)' : f.vis === 'masque' ? 'Vrai motif (toi seul·e le vois)' : f.vis === 'occupe' ? 'Motif (facultatif, toi seul·e le vois)' : 'Titre';
     ln.textContent = 'Note perso (toi seul·e la vois)';
