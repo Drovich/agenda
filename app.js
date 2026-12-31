@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -37,8 +37,12 @@ const other = () => people().find(p => p.id !== me);
 const alias = () => (perso.settings.alias || {}).name;
 const otherName = () => alias() || (other() || { name: 'l’autre' }).name;
 const nameOf = pid => pid === me ? 'Moi' : shared.people[pid] ? otherName() : '?';
-const cats = () => Object.entries(perso.cats).filter(([, c]) => !c.deleted).map(([id, c]) => ({ id, name: c.name })).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-const catName = id => id && perso.cats[id] && !perso.cats[id].deleted ? perso.cats[id].name : '';
+// Une catégorie est perso, ou commune (rangée alors dans le document partagé, avec le même identifiant).
+const alive = c => !!c && !c.deleted;
+const isPub = id => !!id && alive(shared.cats[id]);
+const cats = () => [...Object.entries(shared.cats), ...Object.entries(perso.cats).filter(([id]) => !isPub(id))].filter(([, c]) => alive(c)).map(([id, c]) => ({ id, name: c.name, by: c.by, pub: isPub(id) })).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+const catName = id => !id ? '' : isPub(id) ? shared.cats[id].name : alive(perso.cats[id]) ? perso.cats[id].name : '';
+const outgoing = (ev, now) => C.split({ ...ev, catPub: isPub(ev.cat) }, me, now);
 const ownColor = e => (shared.people[e.by] || { color: 'a' }).color;
 const together = o => o.ev.kind === 'event' && (o.ev.tag === 'deux' || !!(o.reply && o.reply.a === 'oui'));
 const violet = o => together(o) || o.ev.kind === 'envie' || o.ev.kind === 'repas';
@@ -141,17 +145,19 @@ const same = (a, b) => a && C.stable({ ...a, updatedAt: 0 }) === C.stable({ ...b
 // N'écrit que ce qui change. Un événement jamais partagé ne laisse aucune trace dans le commun.
 function write(part, id, v) {
   const old = part[id];
-  if (!old && (v.deleted || (part === perso.notes && !v.note && !v.motif && !v.cat))) return;
+  if (!old && (v.deleted || (part === perso.notes && !v.note && !v.motif && !v.cat && !v.place))) return;
   if (!same(old, v)) part[id] = { ...v, updatedAt: stamp(old) };
 }
+// Sur un événement de l'autre, ma catégorie n'est notée que si elle diffère de la commune déjà mise.
+const ownCat = (id, cat) => cat && cat !== (shared.events[id] || {}).cat ? { cat } : {};
 function save(ev) {
   if (ev.by && ev.by !== me) { // événement à deux ou repas créé par l'autre
     const rec = { ...(shared.events[ev.id] || {}), id: ev.id, by: ev.by, kind: ev.kind, ...(ev.kind === 'event' ? { tag: 'deux' } : {}), busy: !!ev.busy, title: ev.title, notes: ev.notes || '' };
-    for (const k of ['date', 'time', 'endDate', 'endTime', 'allDay', 'rec', 'ex', 'meal']) if (ev[k] === undefined || ev[k] === null) delete rec[k]; else rec[k] = ev[k];
+    for (const k of ['date', 'time', 'endDate', 'endTime', 'allDay', 'rec', 'ex', 'meal', 'place']) if (ev[k] === undefined || ev[k] === null || ev[k] === '') delete rec[k]; else rec[k] = ev[k];
     write(shared.events, ev.id, rec);
-    write(perso.notes, ev.id, { note: ev.note || '', ...(ev.cat ? { cat: ev.cat } : {}) });
+    write(perso.notes, ev.id, { note: ev.note || '', ...ownCat(ev.id, ev.cat) });
   } else {
-    const p = C.split(ev, me, 0);
+    const p = outgoing(ev, 0);
     write(perso.notes, ev.id, p.note); write(perso.events, ev.id, p.hidden); write(shared.events, ev.id, p.shared);
   }
 }
@@ -191,6 +197,7 @@ const fmt = (s, o) => C.parse(s).toLocaleDateString('fr-FR', o || { weekday: 'sh
 const rel = s => { const n = C.diffDays(today(), s); return n === 0 ? 'aujourd’hui' : n === 1 ? 'demain' : fmt(s); };
 const hm = t => { const [a, b] = t.split(':'); return `${+a} h${b === '00' ? '' : ' ' + b}`; };
 const range = s => `${hm(C.hhmm(s[0]))} – ${s[1] === 1440 ? 'minuit' : hm(C.hhmm(s[1]))}`;
+const pin = e => '📍 ' + e.place;
 const titleOf = e => e.kind === 'repas' ? '🍽️ ' + e.title : e.kind === 'event' ? (e.title || 'Sans titre') : KINDS[e.kind] + (e.title ? ' : ' + e.title : '');
 function when(e, date, endDate) {
   const one = date === endDate;
@@ -207,9 +214,9 @@ function repeat(e) {
 }
 // Calculé à partir de ce qui partirait vraiment, lu avec les yeux de l'autre.
 function seenBy(ev) {
-  const s = C.split(ev, me, 1).shared;
+  const s = outgoing(ev, 1).shared;
   const [v] = C.join({ events: { x: s } }, C.emptyPerso(), 'autre');
-  const lines = v ? [`${titleOf(v)} · ${when(v, v.date, v.endDate)}`, v.kind === 'event' && !v.opaque && v.tag !== 'perso' ? TAGS[v.tag] : '', v.notes] : ['Rien : tu apparais libre à ce moment-là.'];
+  const lines = v ? [`${titleOf(v)} · ${when(v, v.date, v.endDate)}`, v.kind === 'event' && !v.opaque && v.tag !== 'perso' ? TAGS[v.tag] : '', v.place && pin(v), v.cat && 'Catégorie : ' + catName(v.cat), v.notes] : ['Rien : tu apparais libre à ce moment-là.'];
   return h('div', { class: 'seen' }, h('b', {}, `Ce que voit ${otherName()}`), lines.filter(Boolean).map(l => h('div', {}, l)));
 }
 
@@ -240,17 +247,17 @@ function grid(start, n) {
   const occ = visible(spread(all(), days[0], days[n - 1]));
   const on = (o, d) => d >= o.date && d <= o.endDate, first = people()[0];
   const head = h('div', { class: 'cols' }, h('span'), days.map(d => h('button', { type: 'button', class: cx('dh', d === today() && 'today'), 'aria-label': fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }), onclick: () => { ui.day = d; ui.view = 'three'; render(); } }, fmt(d, { weekday: 'short' }).replace('.', ''), h('b', {}, String(+d.slice(8))))));
-  const allday = h('div', { class: 'cols' }, h('span'), days.map(d => h('div', { class: 'ad' }, occ.filter(o => o.ev.allDay && on(o, d)).map(o => btn(mark(o.ev) + titleOf(o.ev) + noted(o), () => details(o), evClass(o))))));
+  const allday = h('div', { class: 'cols' }, h('span'), days.map(d => h('div', { class: 'ad' }, occ.filter(o => o.ev.allDay && on(o, d)).map(o => btn(mark(o.ev) + titleOf(o.ev) + (o.ev.place ? ' · ' + o.ev.place : '') + noted(o), () => details(o), evClass(o))))));
   const cols = days.map(d => {
     const col = h('div', { class: 'col', onclick: e => { if (e.target !== col) return; const m = Math.min(1380, Math.floor((e.clientY - col.getBoundingClientRect().top) / HOUR * 2) * 30); form({ date: d, time: C.hhmm(m) }); } });
     const timed = occ.filter(o => !o.ev.allDay).map(o => ({ o, seg: C.segment(o, d) })).filter(x => x.seg);
     const box = (s, l, w) => ({ top: s[0] / 60 * HOUR + 'px', height: Math.max(18, (s[1] - s[0]) / 60 * HOUR - 1) + 'px', left: l * 100 + '%', width: `calc(${w * 100}% - 1px)` });
     for (const { o, seg } of timed.filter(x => x.o.ev.kind !== 'event')) {
-      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o), o.ev.kind, violet(o) && 'by-' + ownColor(o.ev)), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, (o.ev.kind === 'envie' ? '♥\uFE0E' : '') + noted(o)));
+      col.append(h('button', { type: 'button', class: cx('slot', colorOf(o), o.ev.kind, violet(o) && 'by-' + ownColor(o.ev)), style: box(seg, first && o.ev.by === first.id ? 0 : .5, .5), 'aria-label': `${KINDS[o.ev.kind]}, ${nameOf(o.ev.by)}, ${range(seg)}`, onclick: () => details(o) }, o.ev.place && n < 7 && h('small', {}, o.ev.place), (o.ev.kind === 'envie' ? '♥\uFE0E' : '') + noted(o)));
     }
     for (const x of C.lanes(timed.filter(x => x.o.ev.kind === 'event'))) {
       const e = x.o.ev;
-      col.append(h('button', { type: 'button', class: evClass(x.o), style: box(x.seg, x.lane / x.lanes, 1 / x.lanes), 'aria-label': `${titleOf(e)}, ${nameOf(e.by)}, ${range(x.seg)}`, onclick: () => details(x.o) }, mark(e) + titleOf(e) + noted(x.o), n < 7 && x.seg[1] - x.seg[0] >= 45 && h('small', {}, hm(e.time))));
+      col.append(h('button', { type: 'button', class: evClass(x.o), style: box(x.seg, x.lane / x.lanes, 1 / x.lanes), 'aria-label': `${titleOf(e)}, ${nameOf(e.by)}, ${range(x.seg)}${e.place ? ', ' + e.place : ''}`, onclick: () => details(x.o) }, mark(e) + titleOf(e) + noted(x.o), n < 7 && x.seg[1] - x.seg[0] >= 45 && h('small', {}, hm(e.time)), e.place && h('small', { class: 'place' }, n < 7 ? pin(e) : e.place)));
     }
     if (d === today()) { const t = new Date(); col.append(h('i', { class: 'now', style: { top: (t.getHours() * 60 + t.getMinutes()) / 60 * HOUR + 'px' } })); }
     return col;
@@ -280,7 +287,7 @@ const replyText = o => { const who = o.reply.by === me ? 'tu viens' : nameOf(o.r
 function line(o, withDay) {
   const e = o.ev, sub = [withDay && rel(o.date), nameOf(e.by), e.kind === 'event' && !(e.vis === 'occupe' && !e.mine) && e.tag !== 'perso' && (o.reply ? replyText(o) : TAGS[e.tag]), e.mine && e.vis !== 'partage' && VIS[e.vis][0]].filter(Boolean).join(' · ');
   return h('button', { type: 'button', class: cx('li', colorOf(o)), onclick: () => details(o) },
-    h('time', {}, e.kind === 'repas' ? MEALS[e.meal] || 'repas' : e.allDay ? 'journée' : `${e.time} – ${e.endTime}`), h('span', {}, mark(e) + titleOf(e), h('small', {}, sub), commentsOn(o).map(c => h('small', {}, `✎\uFE0E ${nameOf(c.by)} : ${c.text}`))));
+    h('time', {}, e.kind === 'repas' ? MEALS[e.meal] || 'repas' : e.allDay ? 'journée' : `${e.time} – ${e.endTime}`), h('span', {}, mark(e) + titleOf(e), h('small', {}, sub), e.place && h('small', {}, pin(e)), commentsOn(o).map(c => h('small', {}, `✎\uFE0E ${nameOf(c.by)} : ${c.text}`))));
 }
 
 /* ---------- à deux ---------- */
@@ -318,25 +325,32 @@ function ask(title, options) {
     d.showModal();
   });
 }
-function askText(title, value) {
+function askCat(title, c) {
   return new Promise(ok => {
-    const d = $('ask'), i = h('input', { type: 'text', value: value || '', maxLength: 30, 'aria-label': title }); let val = null;
-    d.replaceChildren(h('form', { class: 'in', onsubmit: e => { e.preventDefault(); val = i.value.trim() || null; d.close(); } }, h('h2', {}, title), i, h('div', { class: 'acts' }, btn('Annuler', () => d.close(), 'ghost'), h('button', { type: 'submit' }, 'Enregistrer'))));
+    const d = $('ask'), i = h('input', { type: 'text', value: c ? c.name : '', maxLength: 30, 'aria-label': title }), pub = h('input', { type: 'checkbox', checked: !!(c && c.pub) }); let val = null;
+    const mineToo = !c || !c.pub || c.by === me; // seul son auteur peut rendre perso une catégorie commune
+    d.replaceChildren(h('form', { class: 'in', onsubmit: e => { e.preventDefault(); const name = i.value.trim(); val = name ? { name, pub: pub.checked } : null; d.close(); } }, h('h2', {}, title), i, mineToo && [h('label', { class: 'check' }, pub, `Commune avec ${otherName()}`), h('p', { class: 'hint' }, `${otherName()} la verra sur tes événements partagés et pourra s’en servir. Jamais sur un motif masqué, un « occupé » ou un invisible.`)], h('div', { class: 'acts' }, btn('Annuler', () => d.close(), 'ghost'), h('button', { type: 'submit' }, 'Enregistrer'))));
     d.addEventListener('close', () => ok(val), { once: true });
     d.showModal(); i.focus();
   });
 }
 async function newCat() {
-  const name = await askText('Nouvelle catégorie'); if (!name) return null;
-  const known = cats().find(c => c.name.toLowerCase() === name.toLowerCase()); if (known) return known.id;
-  const id = newId(); write(perso.cats, id, { name }); await commit(); return id;
+  const r = await askCat('Nouvelle catégorie'); if (!r) return null;
+  const known = cats().find(c => c.name.toLowerCase() === r.name.toLowerCase()); if (known) return known.id;
+  const id = newId(); setCat(id, r); await commit(); return id;
+}
+function setCat(id, { name, pub }) {
+  const was = isPub(id), mine = was !== pub ? all().filter(e => e.mine && e.cat === id) : [];
+  if (pub) { write(shared.cats, id, { name, by: (alive(shared.cats[id]) && shared.cats[id].by) || me }); write(perso.cats, id, { deleted: true }); }
+  else { write(perso.cats, id, { name }); write(shared.cats, id, { deleted: true }); }
+  for (const e of mine) save(e); // la catégorie apparaît, ou disparaît, sur mes événements partagés
 }
 // Choix d'une catégorie : un nouvel appui sur la même l'enlève.
 function catPicker(get, set) {
   const box = h('div', { class: 'chips' });
-  const draw = () => box.replaceChildren(...cats().map(c => btn(c.name, () => { set(get() === c.id ? undefined : c.id); draw(); }, get() === c.id ? 'on' : '', { 'aria-pressed': String(get() === c.id) })), btn('+ Nouvelle', async () => { const id = await newCat(); if (id) set(id); draw(); }));
+  const draw = () => box.replaceChildren(...cats().map(c => btn(c.name + (c.pub ? ' (commune)' : ''), () => { set(get() === c.id ? undefined : c.id); draw(); }, get() === c.id ? 'on' : '', { 'aria-pressed': String(get() === c.id) })), btn('+ Nouvelle', async () => { const id = await newCat(); if (id) set(id); draw(); }));
   draw();
-  return h('div', {}, h('label', {}, 'Catégorie (toi seul·e la vois)'), box);
+  return h('div', {}, h('label', {}, 'Catégorie'), box);
 }
 const SCOPE = [['one', 'Cette fois seulement'], ['next', 'Celle-ci et les suivantes'], ['all', 'Toute la série']];
 
@@ -344,9 +358,9 @@ function details(o) {
   const e = o.ev, note = h('textarea', { rows: 2, value: e.note }), mineC = shared.comments[commentKey(e, o.date, me)], talk = !e.mine && !canEdit(e);
   const word = h('textarea', { rows: 2, value: (mineC && mineC.text) || '' });
   let cat = e.cat;
-  const keep = () => { const { cat: _, ...rest } = perso.notes[e.id] || {}; write(perso.notes, e.id, { ...rest, note: note.value.trim(), ...(cat ? { cat } : {}) }); if (talk) comment(o, word.value.trim()); };
+  const keep = () => { const { cat: _, ...rest } = perso.notes[e.id] || {}; write(perso.notes, e.id, { ...rest, note: note.value.trim(), ...ownCat(e.id, cat) }); if (talk) comment(o, word.value.trim()); };
   sheet(top_(mark(e) + titleOf(e)),
-    h('p', {}, when(e, o.date, o.endDate)), e.rec && h('p', { class: 'mut' }, repeat(e)),
+    h('p', {}, when(e, o.date, o.endDate)), e.place && h('p', {}, pin(e)), e.rec && h('p', { class: 'mut' }, repeat(e)),
     h('p', { class: 'mut' }, [nameOf(e.by), e.kind === 'event' && (e.mine || e.vis !== 'occupe') && { perso: 'perso', deux: 'à deux', bienvenue: e.mine ? `${otherName()} est bienvenu·e` : 'tu es bienvenu·e, sans obligation' }[e.tag], e.mine && e.kind === 'event' && VIS[e.vis][0].toLowerCase(), catName(e.cat), e.kind === 'event' && !e.busy && 'ne bloque pas le créneau'].filter(Boolean).join(' · ')),
     e.notes && h('p', {}, e.notes),
     commentsOn(o).filter(c => c.by !== me || !talk).map(c => h('p', {}, h('span', { class: 'mut' }, c.by === me ? 'Ta note : ' : `Note de ${nameOf(c.by)} : `), c.text)),
@@ -379,6 +393,7 @@ function form(src, occ) {
   let busyTouched = !!old;
   const input = (type, value, more) => h('input', { type, value: value ?? '', ...more });
   const title = input('text', old ? (old.vis === 'occupe' && old.title === 'Occupé' ? '' : old.title) : '', { maxLength: 200 }), cover = input('text', src.cover, { maxLength: 200 });
+  const place = input('text', src.place, { maxLength: 100 });
   const allDay = input('checkbox', undefined, { checked: !!src.allDay }), busy = input('checkbox', undefined, { checked: old ? !!old.busy : true });
   const d1 = input('date', occ ? occ.date : start, { required: true }), t1 = input('time', t0), d2 = input('date', endD), t2 = input('time', endT);
   const freq = h('select', {}, [['', 'Jamais'], ['day', 'Tous les jours'], ['week', 'Toutes les semaines'], ['week2', 'Une semaine sur deux'], ['month', 'Tous les mois'], ['year', 'Tous les ans']].map(([v, t]) => h('option', { value: v }, t)));
@@ -395,10 +410,11 @@ function form(src, occ) {
   [...wd.children].forEach((b, i) => b.setAttribute('aria-label', DAYS[i]));
   const whole = h('label', { class: 'check' }, allDay, 'Toute la journée'), fin = h('label', {}, 'Fin', h('div', { class: 'row' }, d2, t2)), again_ = h('label', {}, 'Répéter', freq), lstart = h('span');
   const lt = h('span'), ln = h('span');
-  const L = { title: h('label', {}, lt, title), cover: h('label', {}, `Titre affiché à ${otherName()}`, cover), busy: h('label', { class: 'check' }, busy, 'Bloque le créneau'), vis: h('div', {}, h('label', {}, `Ce que voit ${otherName()}`), vis), tag: h('div', {}, h('label', {}, 'Type'), tags), rec: h('div', {}, h('label', {}, 'Jours'), wd), until: h('label', {}, 'Jusqu’au (facultatif)', end), notes: h('label', {}, 'Notes communes', notes), note: h('label', {}, ln, note), cat: catPicker(() => f.cat, v => { f.cat = v; }), seen: h('div') };
+  const lp = h('span');
+  const L = { place: h('label', {}, lp, place), title: h('label', {}, lt, title), cover: h('label', {}, `Titre affiché à ${otherName()}`, cover), busy: h('label', { class: 'check' }, busy, 'Bloque le créneau'), vis: h('div', {}, h('label', {}, `Ce que voit ${otherName()}`), vis), tag: h('div', {}, h('label', {}, 'Type'), tags), rec: h('div', {}, h('label', {}, 'Jours'), wd), until: h('label', {}, 'Jusqu’au (facultatif)', end), notes: h('label', {}, 'Notes communes', notes), note: h('label', {}, ln, note), cat: catPicker(() => f.cat, v => { f.cat = v; }), seen: h('div') };
 
   function read() {
-    const ev = { id: old ? old.id : 'x', by: old ? old.by : me, kind: f.kind, vis: f.kind === 'event' ? f.vis : 'partage', tag: f.tag, cat: f.kind === 'repas' ? undefined : f.cat, title: title.value.trim(), cover: cover.value.trim(), notes: notes.value.trim(), note: note.value.trim(), busy: busy.checked, date: d1.value, endDate: d2.value || d1.value, allDay: allDay.checked || null, time: allDay.checked ? null : t1.value, endTime: allDay.checked ? null : t2.value, rec: null, ex: null };
+    const ev = { id: old ? old.id : 'x', by: old ? old.by : me, kind: f.kind, vis: f.kind === 'event' ? f.vis : 'partage', tag: f.tag, cat: f.kind === 'repas' ? undefined : f.cat, place: f.kind === 'repas' ? '' : place.value.trim(), title: title.value.trim(), cover: cover.value.trim(), notes: notes.value.trim(), note: note.value.trim(), busy: busy.checked, date: d1.value, endDate: d2.value || d1.value, allDay: allDay.checked || null, time: allDay.checked ? null : t1.value, endTime: allDay.checked ? null : t2.value, rec: null, ex: null };
     if (f.kind === 'repas') return { ...ev, busy: false, allDay: true, time: null, endTime: null, endDate: ev.date, meal: f.meal };
     // Une fin plus tôt que le début, le même jour, veut dire « le lendemain ».
     if (!ev.allDay && ev.endDate === ev.date && ev.endTime < ev.time) ev.endDate = C.addDays(ev.date, 1);
@@ -422,6 +438,7 @@ function form(src, occ) {
     L.vis.hidden = !isEv || foreign; L.cover.hidden = !isEv || foreign || f.vis !== 'masque'; L.tag.hidden = !open || foreign;
     L.cat.hidden = food; L.busy.hidden = !isEv || f.vis === 'occupe'; L.notes.hidden = isEv && f.vis !== 'partage' && !foreign;
     L.rec.hidden = !freq.value.startsWith('week'); L.until.hidden = !freq.value; if (food) L.rec.hidden = L.until.hidden = true;
+    L.place.hidden = food; lp.textContent = !isEv || foreign || f.vis === 'partage' ? 'Lieu (facultatif)' : f.vis === 'masque' ? `Lieu affiché à ${otherName()} (facultatif)` : 'Lieu (facultatif, toi seul·e le vois)';
     lt.textContent = food ? 'Ce qu’on voudrait manger' : !isEv ? 'Précision (facultatif)' : f.vis === 'masque' ? 'Vrai motif (toi seul·e le vois)' : f.vis === 'occupe' ? 'Motif (facultatif, toi seul·e le vois)' : 'Titre';
     ln.textContent = 'Note perso (toi seul·e la vois)';
     err.textContent = '';
@@ -459,7 +476,7 @@ function form(src, occ) {
     ui.day = ev.date; shut(); commit();
   }
   sheet(h('form', { onsubmit: submit, oninput: refresh, onchange: refresh, autocomplete: 'off', noValidate: true },
-    top_(old ? 'Modifier' : 'Ajouter'), kinds, L.title, L.vis, L.cover, L.tag,
+    top_(old ? 'Modifier' : 'Ajouter'), kinds, L.title, L.vis, L.cover, L.place, L.tag,
     whole, h('label', {}, lstart, h('div', { class: 'row' }, d1, t1)), meal, fin, again_, L.rec, L.until, L.cat, L.busy, L.notes, L.note, L.seen, err,
     h('button', { type: 'submit', class: 'wide' }, 'Enregistrer')));
   refresh();
@@ -489,10 +506,10 @@ function prefs() {
       if (from.value && to.value && (to.value === '00:00' || to.value > from.value)) write(perso.settings, 'main', { from: from.value, to: to.value, min: +min.value, vis: vis.value });
       else { say.textContent = 'L’heure de fin doit être après l’heure de début.'; return; }
       commit(); }, 'wide'), say,
-    h('h2', {}, 'Mes catégories'), h('p', { class: 'hint' }, 'Pour afficher ou masquer des événements dans le calendrier. Toi seul·e les vois.'),
-    cats().map(c => h('div', { class: 'catrow' }, h('span', {}, c.name),
-      btn('Renommer', async () => { const n = await askText('Renommer la catégorie', c.name); if (n) { write(perso.cats, c.id, { name: n }); commit(); } }, 'ghost'),
-      btn('Supprimer', async () => { if (await ask(`Supprimer « ${c.name} » ? Les événements restent.`, [['ok', 'Supprimer', 'danger']])) { write(perso.cats, c.id, { deleted: true }); commit(); } }, 'danger'))),
+    h('h2', {}, 'Mes catégories'), h('p', { class: 'hint' }, 'Pour afficher ou masquer des événements dans le calendrier. Perso par défaut ; « commune » pour que l’autre l’ait aussi.'),
+    cats().map(c => h('div', { class: 'catrow' }, h('span', {}, c.name, c.pub && h('small', { class: 'mut' }, ' · commune')),
+      btn('Modifier', async () => { const r = await askCat('Modifier la catégorie', c); if (r) { setCat(c.id, r); commit(); } }, 'ghost'),
+      btn('Supprimer', async () => { if (await ask(`Supprimer « ${c.name} » ? Les événements restent.${c.pub ? ' Elle disparaîtra pour vous deux.' : ''}`, [['ok', 'Supprimer', 'danger']])) { write(perso.cats, c.id, { deleted: true }); write(shared.cats, c.id, { deleted: true }); commit(); } }, 'danger'))),
     btn('Nouvelle catégorie', newCat, 'ghost wide'),
     h('h2', {}, 'Synchronisation'), h('p', { class: 'mut' }, `${cfg.owner}/${cfg.repo} · ${$('sync').textContent}`),
     h('label', {}, 'Nouveau jeton GitHub', token),

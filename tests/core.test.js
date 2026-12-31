@@ -10,6 +10,13 @@ t('split ne fuit rien',()=>{
  // une façade a les mêmes clés qu'un événement partagé
  a.deepEqual(Object.keys(C.split(ev({vis:'masque'}),'A',5).shared),Object.keys(C.split(ev({}),'A',5).shared));
 });
+t('lieu et categorie commune',()=>{
+ const S=(vis,o)=>C.split(ev({vis,place:'LIEU',cat:'CAT',catPub:true,...o}),'A',5);
+ a.equal(S('partage').shared.place,'LIEU');a.equal(S('partage').shared.cat,'CAT');a.equal(S('partage',{catPub:false}).shared.cat,undefined);
+ a.equal(S('masque').shared.place,'LIEU');a.equal(S('masque').shared.cat,undefined);
+ for(const v of ['occupe','invisible'])a(!/LIEU|CAT/.test(JSON.stringify(S(v).shared)));
+ for(const v of ['partage','masque','occupe','invisible']){const p=S(v),m=C.join({events:{x:p.shared}},{notes:{x:p.note},events:{x:p.hidden}},'A')[0];a.equal(m.place,'LIEU',v);a.equal(m.cat,'CAT',v);}
+});
 t('join aller-retour',()=>{for(const vis of ['partage','masque','occupe','invisible']){const p=C.split(ev({vis}),'A',5);
  const S={people:{},events:{x:p.shared}},P={notes:{x:p.note},events:{x:p.hidden},settings:{}};
  const m=C.join(S,P,'A');a.equal(m.length,1);a.equal(m[0].vis,vis);a.equal(m[0].title,'SECRET');a.equal(m[0].note,'NOTEPERSO');

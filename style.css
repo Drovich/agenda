@@ -70,6 +70,8 @@ label.check{display:flex;gap:10px;align-items:center;color:var(--fg);font-size:1
 .col{position:relative;border-left:1px solid var(--line);background:repeating-linear-gradient(to bottom,transparent 0 47px,var(--line) 47px 48px);height:1152px}
 .ev{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;position:absolute;padding:2px 3px;border:0;border-left:3px solid var(--c);border-radius:4px;background:var(--t);color:var(--fg);font-size:11px;line-height:1.2;text-align:left;overflow:hidden;overflow-wrap:anywhere;hyphens:auto;box-shadow:0 0 0 1px var(--card);z-index:2}
 .ad .ev{display:block;position:static;width:100%;white-space:nowrap;box-shadow:none}
+.ev .place{margin-top:1px;color:var(--fg)}
+.slot small{align-self:flex-start;font-size:10px;overflow-wrap:anywhere;flex:1;text-align:left}
 .ev small{display:block;font-size:10px;color:var(--mut)}
 .welcome{outline:1.5px dashed var(--c);outline-offset:-1.5px}
 .maybe{outline-color:var(--d)}
