@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const C = Core, $ = id => document.getElementById(id);
 const SHARED = 'commun.json', persoFile = pid => `perso-${pid}.json`;
 const MINPW = 12;
@@ -35,6 +35,9 @@ const people = () => Object.entries(shared.people).map(([id, p]) => ({ id, ...p 
 const other = () => people().find(p => p.id !== me);
 // Le surnom donné à l'autre est perso : il remplace partout le nom que l'autre a choisi.
 const alias = () => (perso.settings.alias || {}).name;
+// Agenda solo : rien ne quitte le téléphone. Les événements y sont rangés comme « invisibles »,
+// pour que rien ne devienne visible si on rejoint plus tard un agenda partagé.
+const solo = () => !!(cfg && cfg.local);
 const otherName = () => alias() || (other() || { name: 'l’autre' }).name;
 const nameOf = pid => pid === me ? 'Moi' : shared.people[pid] ? otherName() : '?';
 // Une catégorie est perso, ou commune (rangée alors dans le document partagé, avec le même identifiant).
@@ -119,6 +122,7 @@ async function syncOne(which) {
 }
 async function sync() {
   if (!cfg || !me) return;
+  if (solo()) return status('sur ce téléphone');
   if (!navigator.onLine) return status('hors ligne');
   if (syncing) { again = true; return; }
   syncing = true;
@@ -301,13 +305,13 @@ function calendar() {
       h('div', { class: 'seg' }, view('three', '3 jours'), view('week', 'Semaine'), view('month', 'Mois')),
       h('div', { class: 'arrows' }, btn('‹', () => goto(-1), '', { 'aria-label': 'Précédent' }), btn('Auj.', () => { ui.day = today(); scrollY = null; render(); }), btn('›', () => goto(1), '', { 'aria-label': 'Suivant' })),
       h('div', { class: 'who' }, people().map(p => toggle(p.id, p.color, h('i', { class: 'dot' }), nameOf(p.id))),
-        toggle('duo', 'd', h('i', { class: 'dot' }), 'À deux'), cats().map(c => toggle('cat:' + c.id, 'cat', c.name)))),
+        toggle('duo', 'd', h('i', { class: 'dot' }), solo() ? 'Repas' : 'À deux'), cats().map(c => toggle('cat:' + c.id, 'cat', c.name)))),
     ui.view === 'month' ? month() : grid(start, ui.view === 'week' ? 7 : 3)];
 }
-const mark = e => (e.mine && e.vis !== 'partage' ? '🔒\uFE0E ' : '');
+const mark = e => (e.mine && !solo() && e.vis !== 'partage' ? '🔒\uFE0E ' : '');
 // Fond violet : à deux. Le trait de gauche garde la couleur de celui ou celle qui a créé l'événement.
 const noted = o => commentsOn(o).length ? ' ✎\uFE0E' : '';
-const evClass = o => { const e = o.ev; return cx(colorOf(o), 'ev', violet(o) && 'by-' + ownColor(e), e.tag === 'bienvenue' && !together(o) && 'welcome', o.reply && o.reply.a === 'peut' && 'maybe', !e.busy && 'loose', e.vis === 'invisible' && 'ghosted'); };
+const evClass = o => { const e = o.ev; return cx(colorOf(o), 'ev', violet(o) && 'by-' + ownColor(e), e.tag === 'bienvenue' && !together(o) && 'welcome', o.reply && o.reply.a === 'peut' && 'maybe', !e.busy && 'loose', e.vis === 'invisible' && !solo() && 'ghosted'); };
 function grid(start, n) {
   const days = Array.from({ length: n }, (_, i) => C.addDays(start, i));
   const occ = visible(spread(all(), days[0], days[n - 1]));
@@ -351,7 +355,7 @@ function month() {
 }
 const replyText = o => { const who = o.reply.by === me ? 'tu viens' : nameOf(o.reply.by) + ' vient'; return who + (o.reply.a === 'oui' ? '' : ' peut-être') + (o.reply.moved ? ' (horaire changé, à confirmer)' : ''); };
 function line(o, withDay) {
-  const e = o.ev, sub = [withDay && rel(o.date), nameOf(e.by), e.kind === 'event' && !(e.vis === 'occupe' && !e.mine) && e.tag !== 'perso' && (o.reply ? replyText(o) : TAGS[e.tag]), e.mine && e.vis !== 'partage' && VIS[e.vis][0]].filter(Boolean).join(' · ');
+  const e = o.ev, sub = [withDay && rel(o.date), nameOf(e.by), e.kind === 'event' && !(e.vis === 'occupe' && !e.mine) && e.tag !== 'perso' && (o.reply ? replyText(o) : TAGS[e.tag]), e.mine && !solo() && e.vis !== 'partage' && VIS[e.vis][0]].filter(Boolean).join(' · ');
   return h('button', { type: 'button', class: cx('li', colorOf(o)), onclick: () => details(o) },
     h('time', {}, e.kind === 'repas' ? MEALS[e.meal] || 'repas' : e.allDay ? 'journée' : `${e.time} – ${e.endTime}`), h('span', {}, mark(e) + titleOf(e), h('small', {}, sub), e.place && h('small', {}, pin(e)), commentsOn(o).map(c => h('small', {}, `✎\uFE0E ${nameOf(c.by)} : ${c.text}`))));
 }
@@ -402,7 +406,7 @@ function ask(title, options) {
 function askCat(title, c) {
   return new Promise(ok => {
     const d = $('ask'), i = h('input', { type: 'text', value: c ? c.name : '', maxLength: 30, 'aria-label': title }), pub = h('input', { type: 'checkbox', checked: !!(c && c.pub) }); let val = null;
-    const mineToo = !c || !c.pub || c.by === me; // seul son auteur peut rendre perso une catégorie commune
+    const mineToo = !solo() && (!c || !c.pub || c.by === me); // seul son auteur peut rendre perso une catégorie commune
     d.replaceChildren(h('form', { class: 'in', onsubmit: e => { e.preventDefault(); const name = i.value.trim(); val = name ? { name, pub: pub.checked } : null; d.close(); } }, h('h2', {}, title), i, mineToo && [h('label', { class: 'check' }, pub, `Commune avec ${otherName()}`), h('p', { class: 'hint' }, `${otherName()} la verra sur tes événements partagés et pourra s’en servir. Jamais sur un motif masqué, un « occupé » ou un invisible.`)], h('div', { class: 'acts' }, btn('Annuler', () => d.close(), 'ghost'), h('button', { type: 'submit' }, 'Enregistrer'))));
     settle(d, () => ok(val));
     d.showModal(); i.focus();
@@ -429,13 +433,13 @@ function catPicker(get, set) {
 const SCOPE = [['one', 'Cette fois seulement'], ['next', 'Celle-ci et les suivantes'], ['all', 'Toute la série']];
 
 function details(o) {
-  const e = o.ev, note = h('textarea', { rows: 2, value: e.note }), mineC = shared.comments[commentKey(e, o.date, me)], talk = e.vis !== 'invisible' && !!other();
+  const e = o.ev, note = h('textarea', { rows: 2, value: e.note }), mineC = shared.comments[commentKey(e, o.date, me)], talk = e.vis !== 'invisible' && !!other() && !solo();
   const word = h('textarea', { rows: 2, value: (mineC && mineC.text) || '' });
   let cat = e.cat;
   const keep = () => { if (talk) comment(o, word.value.trim()); if (e.mine || e.kind === 'repas') return; const { cat: _, ...rest } = perso.notes[e.id] || {}; write(perso.notes, e.id, { ...rest, note: note.value.trim(), ...ownCat(e.id, cat) }); };
   sheet(top_(mark(e) + titleOf(e)),
     h('p', {}, when(e, o.date, o.endDate)), e.place && h('p', {}, pin(e)), e.rec && h('p', { class: 'mut' }, repeat(e)),
-    h('p', { class: 'mut' }, [nameOf(e.by), e.kind === 'event' && (e.mine || e.vis !== 'occupe') && { perso: 'perso', deux: 'à deux', bienvenue: e.mine ? `${otherName()} est bienvenu·e` : 'tu es bienvenu·e, sans obligation' }[e.tag], e.mine && e.kind === 'event' && VIS[e.vis][0].toLowerCase(), catName(e.cat), e.kind === 'event' && !e.busy && 'ne bloque pas le créneau'].filter(Boolean).join(' · ')),
+    h('p', { class: 'mut' }, [!solo() && nameOf(e.by), !solo() && e.kind === 'event' && (e.mine || e.vis !== 'occupe') && { perso: 'perso', deux: 'à deux', bienvenue: e.mine ? `${otherName()} est bienvenu·e` : 'tu es bienvenu·e, sans obligation' }[e.tag], !solo() && e.mine && e.kind === 'event' && VIS[e.vis][0].toLowerCase(), catName(e.cat), e.kind === 'event' && !e.busy && 'ne bloque pas le créneau'].filter(Boolean).join(' · ')),
     e.notes && h('p', {}, e.notes),
     commentsOn(o).filter(c => c.by !== me).map(c => h('p', {}, h('span', { class: 'mut' }, `Note de ${nameOf(c.by)} : `), c.text)),
     e.mine && o.reply && h('p', {}, h('b', {}, replyText(o))),
@@ -443,7 +447,7 @@ function details(o) {
       h('div', { class: 'chips' }, [['oui', 'Je viens'], ['peut', 'Peut-être']].map(([v, t]) => { const on = !!(o.reply && !o.reply.moved && o.reply.a === v); return btn(t, () => { keep(); answer(o, on ? '' : v); shut(); commit(); }, on ? 'on' : '', { 'aria-pressed': String(on) }); })),
       e.rec && h('p', { class: 'hint' }, 'Ta réponse vaut pour cette date seulement.')],
     talk && [h('label', {}, `Note pour ${otherName()} (vous la voyez tous les deux)`, word), e.rec && h('p', { class: 'hint' }, 'Pour cette date seulement.')],
-    e.kind === 'repas' ? null : e.mine ? [e.note && h('p', {}, h('span', { class: 'mut' }, 'Note perso : '), e.note), seenBy({ ...e, date: o.date, endDate: o.endDate, rec: null })]
+    e.kind === 'repas' ? null : e.mine ? [e.note && h('p', {}, !solo() && h('span', { class: 'mut' }, 'Note perso : '), e.note), !solo() && seenBy({ ...e, date: o.date, endDate: o.endDate, rec: null })]
       : [h('label', {}, 'Ma note perso (toi seul·e la vois)', note), e.kind !== 'repas' && catPicker(() => cat, v => { cat = v; })],
     (talk || !e.mine) && btn('Enregistrer', () => { keep(); shut(); commit(); }, 'ghost wide'),
     (e.kind === 'dispo' || e.kind === 'envie') && btn('Prévoir quelque chose', () => form({ date: o.date, time: e.allDay ? '19:00' : e.time, len: e.allDay ? 120 : Math.min(120, C.segment(o, o.date)[1] - C.mins(e.time)), tag: 'deux', vis: 'partage' }), 'wide'),
@@ -464,7 +468,7 @@ function form(src, occ) {
   const start = src.date || today(), t0 = src.time || '09:00';
   let endD = occ ? occ.endDate : start, endT = old && !old.allDay ? old.endTime : null;
   if (!endT) { const m = C.mins(t0) + (src.len || 60); endT = C.hhmm(m % 1440); if (m >= 1440) endD = C.addDays(start, 1); }
-  const f = { kind: src.kind || 'event', tag: src.tag || 'perso', vis: src.vis || s.vis, meal: src.meal || 'soir', cat: catName(src.cat) ? src.cat : undefined, days: src.rec && src.rec.days ? [...src.rec.days] : [] };
+  const f = { kind: src.kind || 'event', tag: src.tag || 'perso', vis: solo() ? 'invisible' : src.vis || s.vis, meal: src.meal || 'soir', cat: catName(src.cat) ? src.cat : undefined, days: src.rec && src.rec.days ? [...src.rec.days] : [] };
   let busyTouched = !!old;
   const input = (type, value, more) => h('input', { type, value: value ?? '', ...more });
   const title = input('text', old ? (old.vis === 'occupe' && old.title === 'Occupé' ? '' : old.title) : '', { maxLength: 200 }), cover = input('text', src.cover, { maxLength: 200 });
@@ -477,7 +481,7 @@ function form(src, occ) {
   const notes = h('textarea', { rows: 2, value: src.notes || '' }), note = h('textarea', { rows: 2, value: src.note || '' });
   const err = h('p', { class: 'warn', role: 'alert' });
   const pick = (box, items, get, set) => { for (const [v, t, sub] of items) box.append(h('button', { type: 'button', 'data-v': v, onclick: () => { set(v); refresh(); } }, t, sub && h('small', {}, sub))); box.sync = () => { for (const b of box.children) { const on = get(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }; return box; };
-  const kinds = pick(h('div', { class: 'chips' }), Object.entries(KINDS), v => f.kind === v, v => { f.kind = v; });
+  const kinds = pick(h('div', { class: 'chips' }), Object.entries(KINDS).filter(([k]) => !solo() || k === 'event' || k === 'repas'), v => f.kind === v, v => { f.kind = v; });
   const vis = pick(h('div', { class: 'opts' }), Object.entries(VIS).map(([k, v]) => [k, ...v]), v => f.vis === v, v => { f.vis = v; });
   const tags = pick(h('div', { class: 'chips' }), [['perso', 'Perso'], ['deux', 'À deux'], ['bienvenue', 'Bienvenue, sans obligation']], v => f.tag === v, v => { f.tag = v; });
   const meal = pick(h('div', { class: 'chips' }), [['midi', 'Midi'], ['soir', 'Soir']], v => f.meal === v, v => { f.meal = v; });
@@ -508,14 +512,14 @@ function form(src, occ) {
   function refresh() {
     for (const b of [kinds, vis, tags, meal, wd]) b.sync();
     const isEv = f.kind === 'event', food = f.kind === 'repas', open = isEv && (f.vis === 'partage' || f.vis === 'masque');
-    kinds.hidden = !!old; t1.hidden = t2.hidden = allDay.checked || food; meal.hidden = !food; whole.hidden = fin.hidden = again_.hidden = L.note.hidden = L.seen.hidden = food;
+    kinds.hidden = !!old; t1.hidden = t2.hidden = allDay.checked || food; meal.hidden = !food; whole.hidden = fin.hidden = again_.hidden = L.note.hidden = food; L.seen.hidden = food || solo();
     lstart.textContent = food ? 'Jour' : 'Début';
-    L.vis.hidden = !isEv || foreign; L.cover.hidden = !isEv || foreign || f.vis !== 'masque'; L.tag.hidden = !open || foreign;
+    L.vis.hidden = !isEv || foreign || solo(); L.cover.hidden = !isEv || foreign || f.vis !== 'masque'; L.tag.hidden = !open || foreign;
     L.cat.hidden = food; L.busy.hidden = !isEv || f.vis === 'occupe'; L.notes.hidden = isEv && f.vis !== 'partage' && !foreign;
     L.rec.hidden = !freq.value.startsWith('week'); L.until.hidden = !freq.value; if (food) L.rec.hidden = L.until.hidden = true;
-    L.place.hidden = food; lp.textContent = !isEv || foreign || f.vis === 'partage' ? 'Lieu (facultatif)' : f.vis === 'masque' ? `Lieu affiché à ${otherName()} (facultatif)` : 'Lieu (facultatif, toi seul·e le vois)';
+    L.place.hidden = food; lp.textContent = solo() || !isEv || foreign || f.vis === 'partage' ? 'Lieu (facultatif)' : f.vis === 'masque' ? `Lieu affiché à ${otherName()} (facultatif)` : 'Lieu (facultatif, toi seul·e le vois)';
     lt.textContent = food ? 'Ce qu’on voudrait manger' : !isEv ? 'Précision (facultatif)' : f.vis === 'masque' ? 'Vrai motif (toi seul·e le vois)' : f.vis === 'occupe' ? 'Motif (facultatif, toi seul·e le vois)' : 'Titre';
-    ln.textContent = 'Note perso (toi seul·e la vois)';
+    ln.textContent = solo() ? 'Notes' : 'Note perso (toi seul·e la vois)';
     err.textContent = '';
     const ev = read();
     L.seen.replaceChildren(foreign || check({ ...ev, title: ev.title || '…', cover: ev.cover || '…' }) ? '' : seenBy({ ...ev, title: ev.title || (isEv ? '…' : ''), cover: ev.cover || '…', rec: null }));
@@ -573,28 +577,54 @@ function prefs() {
   return h('div', { class: 'narrow' },
     h('label', {}, 'Mon nom', name),
     o2 && [h('label', {}, 'Nom que je donne à l’autre', nick), h('p', { class: 'hint' }, `Toi seul·e le vois. Laisse vide pour garder « ${o2.name} ».`)],
-    h('label', {}, 'Visibilité par défaut d’un nouvel événement', vis),
-    h('h2', {}, 'Créneaux libres'), h('div', { class: 'row' }, h('label', {}, 'De', from), h('label', {}, 'À', to), h('label', {}, 'Au moins', min)),
+    !solo() && [h('label', {}, 'Visibilité par défaut d’un nouvel événement', vis), h('h2', {}, 'Créneaux libres')], h('div', { class: 'row', hidden: solo() }, h('label', {}, 'De', from), h('label', {}, 'À', to), h('label', {}, 'Au moins', min)),
     btn('Enregistrer', () => {
       if (name.value.trim() && name.value.trim() !== mine.name) write(shared.people, me, { ...mine, name: name.value.trim() });
       if (o2 && nick.value.trim() !== (alias() || '')) write(perso.settings, 'alias', { name: nick.value.trim() });
       if (from.value && to.value && (to.value === '00:00' || to.value > from.value)) write(perso.settings, 'main', { from: from.value, to: to.value, min: +min.value, vis: vis.value });
       else { say.textContent = 'L’heure de fin doit être après l’heure de début.'; return; }
       commit(); }, 'wide'), say,
-    h('h2', {}, 'Mes catégories'), h('p', { class: 'hint' }, 'Pour afficher ou masquer des événements dans le calendrier. Perso par défaut ; « commune » pour que l’autre l’ait aussi.'),
+    h('h2', {}, 'Mes catégories'), h('p', { class: 'hint' }, 'Pour afficher ou masquer des événements dans le calendrier.' + (solo() ? '' : ' Perso par défaut ; « commune » pour que l’autre l’ait aussi.')),
     cats().map(c => h('div', { class: 'catrow' }, h('span', {}, c.name, c.pub && h('small', { class: 'mut' }, ' · commune')),
       btn('Modifier', async () => { const r = await askCat('Modifier la catégorie', c); if (r) { setCat(c.id, r); commit(); } }, 'ghost'),
       btn('Supprimer', async () => { if (await ask(`Supprimer « ${c.name} » ? Les événements restent.${c.pub ? ' Elle disparaîtra pour vous deux.' : ''}`, [['ok', 'Supprimer', 'danger']])) { write(perso.cats, c.id, { deleted: true }); write(shared.cats, c.id, { deleted: true }); commit(); } }, 'danger'))),
     btn('Nouvelle catégorie', newCat, 'ghost wide'),
-    h('h2', {}, 'Synchronisation'), h('p', { class: 'mut' }, `${cfg.owner}/${cfg.repo} · ${$('sync').textContent}`),
+    solo() ? soloPrefs() : [h('h2', {}, 'Synchronisation'), h('p', { class: 'mut' }, `${cfg.owner}/${cfg.repo} · ${$('sync').textContent}`),
     h('label', {}, 'Nouveau jeton GitHub', token),
     btn('Synchroniser', async () => { if (token.value.trim()) { cfg = clean({ ...cfg, token: token.value }); await store('cfg', cfg); token.value = ''; } sync(); }, 'ghost wide'),
     h('h2', {}, 'Mot de passe perso'), h('p', { class: 'hint' }, 'Pas besoin de l’ancien pour le changer depuis cet appareil.'), change('perso'),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rescueOn(perso), onchange: e => setRescue(e.target.checked) }), 'Réinitialisable avec le mot de passe partagé'), h('p', { class: 'hint' }, rescueHint()),
-    h('h2', {}, 'Mot de passe partagé'), h('p', { class: 'hint' }, `${otherName()} devra saisir le nouveau à sa prochaine synchronisation.`), change('shared'),
-    h('h2', {}, 'Ce téléphone'), btn('Déconnecter et effacer d’ici', async () => {
-      if (await ask('Effacer l’agenda de ce téléphone ? Ce qui n’est pas encore synchronisé sera perdu.', [['ok', 'Effacer', 'danger']])) { await tx('readwrite', st => st.clear()); location.reload(); }
+    h('h2', {}, 'Mot de passe partagé'), h('p', { class: 'hint' }, `${otherName()} devra saisir le nouveau à sa prochaine synchronisation.`), change('shared')],
+    h('h2', {}, 'Ce téléphone'), btn(solo() ? 'Effacer l’agenda' : 'Déconnecter et effacer d’ici', async () => {
+      if (await ask(solo() ? 'Effacer l’agenda ? Il n’existe que sur ce téléphone : sans sauvegarde, tout sera perdu.' : 'Effacer l’agenda de ce téléphone ? Ce qui n’est pas encore synchronisé sera perdu.', [['ok', 'Effacer', 'danger']])) { await tx('readwrite', st => st.clear()); location.reload(); }
     }, 'danger wide'), h('p', { class: 'hint' }, 'Version ' + VERSION));
+}
+/* ---------- agenda solo : sauvegarde et passage au partagé ---------- */
+function soloPrefs() {
+  const msg = h('p', { class: 'mut', role: 'status' });
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
+    try { const n = restore(JSON.parse(await file.files[0].text())); await persist(); msg.textContent = `Sauvegarde importée : ${n} élément${n > 1 ? 's' : ''}.`; }
+    catch (e) { msg.textContent = 'Ce fichier n’est pas une sauvegarde de l’agenda.'; }
+    file.value = '';
+  } });
+  return [h('h2', {}, 'Sauvegarde'), h('p', { class: 'hint' }, 'Ton agenda n’existe que sur ce téléphone. Garde une copie de temps en temps : le fichier n’est pas chiffré.'),
+    h('div', { class: 'acts' }, btn('Importer', () => file.click(), 'ghost'), btn('Exporter', () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'agenda', v: 1, shared: { events: shared.events }, perso: { events: perso.events, notes: perso.notes, cats: perso.cats } })], { type: 'application/json' }));
+      h('a', { href: url, download: `agenda-${today()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    })), file, msg,
+    h('h2', {}, 'Agenda partagé'), h('p', { class: 'hint' }, 'Il faut un jeton. Tes événements d’ici te suivent et restent invisibles pour l’autre ; seuls les repas deviennent communs.'),
+    btn('Passer à un agenda partagé', () => setup(), 'ghost wide')];
+}
+// Reprend des éléments venus d'une sauvegarde ou de l'agenda solo, au nom de la personne actuelle.
+function restore(j) {
+  if (!j || j.app !== 'agenda' || j.v !== 1) throw new Error('format');
+  const ok = (part, f) => Object.fromEntries(Object.entries(part || {}).filter(([, v]) => v && typeof v === 'object' && Number.isFinite(v.updatedAt) && (v.deleted || f(v))));
+  const D = /^\d{4}-\d\d-\d\d$/, T = /^\d\d:\d\d$/, event = e => typeof e.id === 'string' && D.test(e.date) && (!e.endDate || D.test(e.endDate)) && (e.allDay || (T.test(e.time) && T.test(e.endTime))) && (!e.rec || ['day', 'week', 'month', 'year'].includes(e.rec.freq));
+  const sh = ok(j.shared && j.shared.events, e => event(e) && e.kind === 'repas'), pe = ok(j.perso && j.perso.events, event);
+  for (const [k, v] of Object.entries(sh)) sh[k] = v.deleted ? v : { ...v, by: me, ed: me };
+  shared = C.merge(C.emptyShared(), shared, { events: sh });
+  perso = C.merge(C.emptyPerso(), perso, { events: pe, notes: ok(j.perso && j.perso.notes, () => true), cats: ok(j.perso && j.perso.cats, c => typeof c.name === 'string') });
+  return [...Object.values(sh), ...Object.values(pe)].filter(e => !e.deleted).length;
 }
 const rescueHint = () => `Pratique en cas d’oubli. En contrepartie, ${otherName()} pourrait techniquement lire tes éléments privés avec le mot de passe partagé. Sans cette option, un mot de passe perso perdu ne se récupère pas.`;
 function setRescue(on) { write(perso.settings, 'rescue', { on }); commit(); }
@@ -633,7 +663,8 @@ function unlockCard() {
 /* ---------- première connexion ---------- */
 function setup() {
   $('title').textContent = 'Agenda'; status('');
-  const S = {}, main = $('main');
+  const S = {}, main = $('main'), from = solo() ? { cfg, me, keys, shared, perso } : null;
+  $('nav').hidden = $('gear').hidden = $('bell').hidden = true;
   // Une étape : des champs, un bouton, un message ; next() peut lever une erreur lisible.
   const step = (title, text, fields, label, next, more) => {
     const msg = h('p', { class: 'warn', role: 'alert' });
@@ -654,7 +685,22 @@ function setup() {
       if (!(await r.json()).private) throw new Error('Ce dépôt est public. Rends-le privé avant de continuer.');
       S.remote = await getFile(S.cfg, SHARED);
       S.remote ? joinIn() : create();
-    });
+    }, from ? btn('Retour', () => render(), 'ghost wide') : h('div', { class: 'card' }, h('b', {}, 'Pas de jeton ?'), h('p', { class: 'hint' }, 'Tu peux utiliser l’agenda en solo. Tout reste sur ce téléphone, sans compte ni mot de passe, et tu pourras passer au partagé plus tard.'), btn('Agenda solo, sans jeton', () => alone(), 'ghost wide')));
+  };
+  const alone = () => {
+    const name = h('input', { maxLength: 30, autocomplete: 'given-name' });
+    step('Agenda solo', 'Rien n’est envoyé sur Internet. Si tu perds le téléphone ou effaces l’appli, l’agenda est perdu, sauf si tu en as exporté une sauvegarde.', [h('label', {}, 'Ton prénom', name)], 'Ouvrir l’agenda', async () => {
+      if (!name.value.trim()) throw new Error('Il manque ton prénom.');
+      cfg = { local: true }; me = newPid(); keys = {}; perso = C.emptyPerso();
+      shared = C.merge(C.emptyShared(), { people: { [me]: { name: name.value.trim(), color: 'a', updatedAt: Date.now() } } });
+      await settle_();
+    }, btn('Retour', () => connect(), 'ghost wide'));
+  };
+  const newPid = () => [...crypto.getRandomValues(new Uint8Array(4))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const settle_ = async () => {
+    await store('cfg', cfg); await store('me', me); await store('keys', keys); await persist();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    ui.tab = 'cal'; render(); sync();
   };
   const create = () => {
     const [u, a] = pw('new-password', 'agenda-partage'), [, b] = pw('new-password', 'agenda-partage');
@@ -678,11 +724,10 @@ function setup() {
   const enter = async (pid, key, doc_, isNew) => {
     cfg = S.cfg; me = pid; keys = { shared: S.key, perso: key }; shared = S.shared; perso = doc_;
     if (isNew && !S.remote) { // création : si quelqu'un a créé l'agenda entre-temps, on repart de zéro
-      if (!await putFile(cfg, SHARED, await C.seal(SHARED, S.key, shared))) { cfg = me = null; throw new Error('L’agenda vient d’être créé depuis un autre téléphone. Recharge la page.'); }
+      if (!await putFile(cfg, SHARED, await C.seal(SHARED, S.key, shared))) { if (from) ({ cfg, me, keys, shared, perso } = from); else cfg = me = null; throw new Error('L’agenda vient d’être créé depuis un autre téléphone. Recharge la page.'); }
     }
-    await store('cfg', cfg); await store('me', me); await store('keys', keys); await persist();
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    render(); sync();
+    if (from) restore({ app: 'agenda', v: 1, shared: from.shared, perso: from.perso });
+    await settle_();
   };
   const checkPerso = (a, b) => { newPw(a, b); if (a.normalize('NFKC').trim() === S.pw.normalize('NFKC').trim()) throw new Error('Il doit être différent du mot de passe partagé.'); };
   const fresh = (id, p) => {
@@ -690,7 +735,7 @@ function setup() {
     step('3. Toi', 'Choisis ton mot de passe perso, différent du partagé. Il protège tes événements invisibles, tes vrais motifs et tes notes. Garde-le dans un gestionnaire de mots de passe.', [h('label', {}, 'Ton prénom', name), u, h('label', {}, 'Mot de passe perso', a), h('label', {}, 'Encore une fois', b), h('label', { class: 'check' }, rescue, 'Réinitialisable avec le mot de passe partagé'), h('p', { class: 'hint' }, 'Pratique en cas d’oubli. En contrepartie, l’autre pourrait techniquement lire tes éléments privés avec le mot de passe partagé. Sans cette option, un mot de passe perdu ne se récupère pas.')], 'Ouvrir l’agenda', async () => {
       if (!name.value.trim()) throw new Error('Il manque ton prénom.');
       checkPerso(a.value, b.value);
-      const pid = id || [...crypto.getRandomValues(new Uint8Array(4))].map(x => x.toString(16).padStart(2, '0')).join('');
+      const pid = id || newPid();
       const taken = Object.values(S.shared.people).map(x => x.color);
       S.shared.people[pid] = { name: name.value.trim(), color: p ? p.color : taken.includes('a') ? 'b' : 'a', updatedAt: Date.now() };
       await enter(pid, await C.derive(a.value, C.newSalt()), C.merge(C.emptyPerso(), { settings: { rescue: { on: rescue.checked, updatedAt: Date.now() } } }), true);
@@ -724,10 +769,11 @@ function render() {
   const ready = !!(cfg && me);
   $('nav').hidden = $('gear').hidden = $('bell').hidden = !ready;
   if (!ready) return setup();
+  for (const el of [$('bell'), document.querySelector('nav [data-tab=duo]')]) el.hidden = solo();
   if (ui.tab === 'log' && unread()) { write(perso.settings, 'seen', { at: Date.now() }); persist(); later(); } // affichées, donc lues
   const n = unread(); $('count').hidden = !n; $('count').textContent = n > 99 ? '99+' : n; $('bell').setAttribute('aria-label', n ? `Nouveautés, ${n} non lue${n > 1 ? 's' : ''}` : 'Nouveautés');
   for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === ui.tab);
-  $('main').replaceChildren(...[locked && unlockCard(), !locked && !perso.settings.rescue && rescueCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : ui.tab === 'log' ? news() : prefs()].flat(9).filter(Boolean));
+  $('main').replaceChildren(...[locked && unlockCard(), !locked && !solo() && !perso.settings.rescue && rescueCard(), ui.tab === 'cal' ? calendar() : ui.tab === 'duo' ? duo() : ui.tab === 'log' ? news() : prefs()].flat(9).filter(Boolean));
 }
 for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => { if (b.dataset.tab === 'log') ui.since = seenAt(); ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
 $('add').addEventListener('click', () => { const t = new Date(), d = ui.tab === 'cal' && !(ui.view === 'week' && C.monday(ui.day) === C.monday(today())) ? ui.day : today(); form({ date: d, time: C.hhmm(Math.min(23, t.getHours() + 1) * 60) }); });
@@ -750,7 +796,7 @@ $('sheet').addEventListener('cancel', e => { if (e.target === $('sheet') && type
 window.addEventListener('pageshow', e => { if (e.persisted) { render(); sync(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 window.addEventListener('online', sync);
-window.addEventListener('offline', () => status('hors ligne'));
+window.addEventListener('offline', () => { if (!solo()) status('hors ligne'); });
 setInterval(() => { if (!document.hidden) sync(); }, 60000);
 
 (async () => {

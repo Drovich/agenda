@@ -9,6 +9,8 @@ Les données sont dans un dépôt privé séparé, chiffrées sur le téléphone
 
 Clé : PBKDF2-SHA256, 600 000 itérations. Contenu : AES-256-GCM. L'hébergeur voit seulement la taille des fichiers et les dates de modification.
 
+Sans jeton, l'agenda s'utilise aussi en solo : tout reste alors sur le téléphone, avec export et import d'une sauvegarde (non chiffrée).
+
 À savoir :
 
 - chacun peut autoriser la réinitialisation de son mot de passe perso avec le mot de passe partagé : son fichier contient alors aussi une copie (`rescue`) chiffrée avec le partagé, que l'autre peut donc techniquement lire ;
